@@ -159,15 +159,25 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
     }
   };
 
-  // Quick Login Handler
+  // Quick Login Handler - Now uses real backend authentication
   const handleDemoLogin = async (demoUser: typeof DEMO_USERS[0]) => {
       setIsLoading(true);
-      // Simulate backend login to set cookies (mock)
-      await authService.login(demoUser.email, 'mock-pass');
-      
-      setTimeout(() => {
-          onLogin({ ...demoUser, isAuthenticated: true } as any);
-      }, 600);
+      setError(null);
+      try {
+          // Use actual password for demo accounts
+          const loggedInUser = await authService.login(demoUser.email, 'shellff123');
+          if (loggedInUser) {
+              onLogin(loggedInUser);
+          } else {
+              // Fallback if user doesn't exist in DB yet
+              setError('Demo user not found. Please register first.');
+          }
+      } catch (err: any) {
+          console.error('Demo login failed:', err);
+          setError(err?.message || 'Login failed. Please try again.');
+      } finally {
+          setIsLoading(false);
+      }
   };
 
   const handleForgotRequest = async (e: React.FormEvent) => {
