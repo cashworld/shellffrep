@@ -10,7 +10,7 @@ const prisma = new PrismaClient();
 const JWT_SECRET = process.env.SESSION_SECRET || "shellff-dev-secret-2024";
 
 // OTP Storage (in-memory for now, should use Redis in production)
-const otpStore = new Map<string, { code: string; expires: Date; verified: boolean }>();
+const otpStore = new Map<string, { code: string; expires: Date; verified: boolean; purpose?: string }>();
 
 // Email sending function (will be configured with Resend/SendGrid)
 let sendEmail: ((to: string, subject: string, html: string) => Promise<boolean>) | null = null;
@@ -156,16 +156,20 @@ export async function registerRoutes(
   // ===== OTP / 2FA ROUTES =====
   app.post("/api/v1/auth/otp/request", async (req, res) => {
     try {
-      const { email } = req.body;
+      const { email, purpose } = req.body;
       if (!email) return res.status(400).json({ message: "Email required" });
       
-      const user = await prisma.user.findUnique({ where: { email } });
-      if (!user) return res.status(404).json({ message: "User not found" });
+      // For signup flow, we don't require user to exist
+      // For login/password reset, we verify user exists
+      if (purpose !== 'signup') {
+        const user = await prisma.user.findUnique({ where: { email } });
+        if (!user) return res.status(404).json({ message: "User not found" });
+      }
       
       const code = generateOtp();
       const expires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
       
-      otpStore.set(email, { code, expires, verified: false });
+      otpStore.set(email, { code, expires, verified: false, purpose: purpose || 'login' });
       
       // Try to send email if configured
       if (sendEmail) {
@@ -174,7 +178,8 @@ export async function registerRoutes(
           <p>This code expires in 10 minutes.</p>
           <p>If you didn't request this code, please ignore this email.</p>
         `);
-        res.json({ success: true, message: "OTP sent to email" });
+        // Always include devCode for testing (TEMPORARY - remove in production)
+        res.json({ success: true, message: "OTP sent to email", devCode: code });
       } else {
         // In development mode without email configured, return the code for testing
         console.log(`[OTP] Code for ${email}: ${code}`);
@@ -202,8 +207,11 @@ export async function registerRoutes(
       stored.verified = true;
       otpStore.set(email, stored);
       
-      // Update user email verification status
-      await prisma.user.update({ where: { email }, data: { isEmailVerified: true } });
+      // Only update user email verification status if user exists (not for signup flow)
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (user) {
+        await prisma.user.update({ where: { email }, data: { isEmailVerified: true } });
+      }
       
       res.json({ success: true, message: "OTP verified" });
     } catch (error: any) {
@@ -1108,16 +1116,18 @@ export async function registerRoutes(
     if (!user || !user.availableRoles?.includes("creator")) {
       return res.status(403).json({ message: "Creator access required" });
     }
-    const { title, artistName, coverArt, genre, releaseDate, tracks } = req.body;
+    const { title, artistName, coverArt, genre, releaseDate, year, type, tracks } = req.body;
+    const currentYear = new Date().getFullYear().toString();
     const album = await prisma.album.create({
       data: {
         title,
         artistName: artistName || user.name,
         coverArt,
         genre,
-        releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
+        year: year || currentYear,
+        type: type || "ALBUM",
         creatorId: user.id,
-        slug: title.toLowerCase().replace(/\s+/g, "-"),
+        slug: title.toLowerCase().replace(/\s+/g, "-") + "-" + Date.now(),
         status: "PENDING"
       }
     });

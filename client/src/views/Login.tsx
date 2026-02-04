@@ -87,6 +87,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
   const [newPassword, setNewPassword] = useState('');
   // Temp state to hold verified user before final login
   const [verifiedUser, setVerifiedUser] = useState<any>(null);
+  const [devCode, setDevCode] = useState<string | null>(null);
 
   // Step 1: Validate Credentials & Send OTP
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
@@ -101,8 +102,10 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
       
       if (user) {
         // Send OTP
-        const code = await authService.sendOtp(email);
-        alert(`[DEMO] Your 2FA code is: ${code}`);
+        const response = await authService.sendOtp(email, 'login');
+        if (response.devCode) {
+          setDevCode(response.devCode);
+        }
         setVerifiedUser(user);
         setStep('otp');
       } else {
@@ -184,8 +187,10 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
     e.preventDefault();
     setIsLoading(true);
     try {
-      const code = await authService.requestPasswordReset(email);
-      alert(`[DEMO] Your password reset code is: ${code}`);
+      const response = await authService.sendOtp(email, 'reset');
+      if (response.devCode) {
+        setDevCode(response.devCode);
+      }
       setStep('forgot_reset');
     } catch (err) {
       setError('Could not send reset link.');
@@ -315,6 +320,13 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
                 <h2 className="text-2xl font-bold text-white mb-2">2-Step Verification</h2>
                 <p className="text-shellff-neutral text-sm mb-6">Enter the 6-digit code sent to <br/><span className="text-white font-mono">{email}</span></p>
 
+                {devCode && (
+                    <div className="bg-shellff-purple/20 border border-shellff-purple/50 rounded-lg p-3 mb-4">
+                       <p className="text-xs text-shellff-neutral mb-1">Testing Mode - Your verification code:</p>
+                       <p className="text-2xl font-mono font-bold text-shellff-purple tracking-widest">{devCode}</p>
+                    </div>
+                )}
+
                 <form onSubmit={handleOtpSubmit} className="space-y-6">
                     <Input 
                         placeholder="000000"
@@ -331,7 +343,7 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
                         Verify & Login
                     </Button>
                     
-                    <p className="text-xs text-shellff-neutral">Did not receive code? <button type="button" className="text-shellff-teal underline" onClick={() => authService.sendOtp(email)}>Resend</button></p>
+                    <p className="text-xs text-shellff-neutral">Did not receive code? <button type="button" className="text-shellff-teal underline" onClick={() => authService.sendOtp(email, 'login')}>Resend</button></p>
                 </form>
                 </div>
             )}
@@ -350,6 +362,14 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
             {step === 'forgot_reset' && (
                 <div className="animate-fade-in">
                     <h2 className="text-xl font-bold text-white mb-6">Create New Password</h2>
+                    
+                    {devCode && (
+                        <div className="bg-shellff-purple/20 border border-shellff-purple/50 rounded-lg p-3 mb-4">
+                           <p className="text-xs text-shellff-neutral mb-1">Testing Mode - Your reset code:</p>
+                           <p className="text-2xl font-mono font-bold text-shellff-purple tracking-widest">{devCode}</p>
+                        </div>
+                    )}
+
                     <form onSubmit={handleForgotReset} className="space-y-4">
                         <Input label="Reset Code" placeholder="000000" value={otp} onChange={(e) => setOtp(e.target.value)} className="font-mono tracking-widest" required />
                         <Input label="New Password" placeholder="••••••••" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />

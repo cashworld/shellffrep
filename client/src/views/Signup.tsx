@@ -29,6 +29,7 @@ export const Signup: React.FC<SignupProps> = ({ onSignup, onNavigateLogin }) => 
   const [otp, setOtp] = useState('');
   const [createdUser, setCreatedUser] = useState<User | null>(null);
   const [detectedPool, setDetectedPool] = useState<{active: boolean, currency: string, country: string, countryCode: string} | null>(null);
+  const [devCode, setDevCode] = useState<string | null>(null);
   
   // Captcha State
   const [captchaVerified, setCaptchaVerified] = useState(false);
@@ -61,11 +62,13 @@ export const Signup: React.FC<SignupProps> = ({ onSignup, onNavigateLogin }) => 
 
     setIsLoading(true);
     try {
-        const code = await authService.sendOtp(formData.email);
-        alert(`[DEMO] Your verification code is: ${code}`);
+        const response = await authService.sendOtp(formData.email, 'signup');
+        if (response.devCode) {
+            setDevCode(response.devCode);
+        }
         setStep('verify');
-    } catch (err) {
-        setError("Registration failed. Please try again.");
+    } catch (err: any) {
+        setError(err?.message || "Registration failed. Please try again.");
     } finally {
         setIsLoading(false);
     }
@@ -226,6 +229,13 @@ export const Signup: React.FC<SignupProps> = ({ onSignup, onNavigateLogin }) => 
                   <h3 className="text-xl font-bold text-white">Verify Email</h3>
                   <p className="text-sm text-shellff-neutral mt-1">We sent a code to {formData.email}</p>
                </div>
+
+               {devCode && (
+                  <div className="bg-shellff-purple/20 border border-shellff-purple/50 rounded-lg p-3">
+                     <p className="text-xs text-shellff-neutral mb-1">Testing Mode - Your verification code:</p>
+                     <p className="text-2xl font-mono font-bold text-shellff-purple tracking-widest">{devCode}</p>
+                  </div>
+               )}
 
                <Input 
                   placeholder="000000"
