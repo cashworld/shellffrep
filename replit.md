@@ -6,12 +6,21 @@ Shellff is a decentralized Web3 music streaming platform with Stream-to-Earn (S2
 
 ## Current Status (Feb 4, 2026)
 
-**App is LIVE and PREVIEWABLE** - Running in Mock Mode which provides full demo functionality:
-- Frontend React app runs on port 5000
-- Mock API simulates all backend endpoints with localStorage persistence
-- Demo user "Alice" can explore all features: dashboard, albums, tracks, playlists, wallet, settings
+**App is LIVE in PRODUCTION MODE** - Full backend API with PostgreSQL persistence:
+- Frontend React app runs on port 5000 with Vite HMR
+- Express backend with 50+ API endpoints and Prisma ORM
+- PostgreSQL database with real data persistence
+- Email service ready (needs RESEND_API_KEY for production emails)
 
-To switch to production mode, set `VITE_USE_MOCK=false` and configure the NestJS backend.
+### Demo Accounts
+All accounts use password: `shellff123`
+- alice@shellff.com (listener)
+- admin@shellff.com (admin)
+- creator@shellff.com (creator)
+- artist1@shellff.com (creator - Cyberwave)
+- adebayo@shellff.com (listener)
+- manager@shellff.com (manager)
+- shop1@shellff.com (shop - Vinyl Haven)
 
 ## User Preferences
 
@@ -31,8 +40,19 @@ Preferred communication style: Simple, everyday language.
 1. **Main Express Server** (`server/`):
    - Express.js with TypeScript
    - Serves as the primary API gateway for the Replit environment
-   - Uses Drizzle ORM with PostgreSQL for data persistence
+   - Uses Prisma ORM with PostgreSQL for data persistence (50+ tables)
+   - JWT authentication with bcrypt password hashing
+   - OTP/2FA support with email verification
    - Handles static file serving for production builds
+   
+   **API Endpoints implemented:**
+   - Auth: register, login, logout, profile CRUD, OTP request/verify, password reset
+   - Catalog: storefront, albums, tracks, search, taxonomy, artist profiles
+   - Library: playlists CRUD, collection, likes, listening history
+   - Social: feed, posts, reposts, quotes, replies, views, search, follow/unfollow
+   - Wallet: balance, transactions, payout methods
+   - Admin: config, users CRUD, revenue pools, content approval, ads, codes
+   - Market: patronage listings, ventures, portfolio
 
 2. **NestJS Backend** (`backend/`):
    - Full-featured NestJS application for the production Shellff platform
