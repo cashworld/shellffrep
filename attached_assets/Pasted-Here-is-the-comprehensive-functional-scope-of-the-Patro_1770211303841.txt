@@ -1,0 +1,75 @@
+Here is the comprehensive functional scope of the Patronage Markets ecosystem within Shellff.
+Shellff Patronage Markets: Comprehensive Scope
+1. Executive Summary
+The Patronage Market is a decentralized, direct-to-creator subscription economy. Unlike standard streaming where revenue is generated per-play, Patronage allows listeners to subscribe directly to a specific Creator (or specific Album release) for a set duration (usually 30 days).
+This transforms the relationship from Passive Consumption to Active Investment, giving Creators upfront capital (held in escrow) and Listeners exclusive utility perks within the app.
+2. Core Architecture: The "Listing"
+The fundamental unit of this market is the Patronage Listing.
+Definition: A Listing acts as a "Storefront" for a specific Creator's release (e.g., "Cyberwave - Neon Nights VIP Access").
+Connection: Every listing is tied to a specific Content ID (Album or Movie) and a Creator ID.
+State: Listings hold a currentRevenue balance (Escrow) which accumulates funds from sales until an Admin or Manager triggers a "Settlement".
+3. The Product: Tiers & Perks
+Creators define tiered subscriptions. Users purchase a specific Tier.
+Tier Structure
+Bronze (Entry): Usually offers Ad-Free listening for that artist's content.
+Silver (Booster): Ad-Free + a Mining Multiplier (e.g., 1.2x). This means while the subscription is active, the user earns 20% more vSHC (virtual Shellff Coin) for every stream they play on the platform.
+Gold (Superfan): Ad-Free + Higher Multiplier (1.5x - 2.0x) + Unlimited Skips.
+Stacking Logic (Queueing)
+If a user buys a 30-day Bronze pass, and 5 days later buys another 30-day Bronze pass:
+The system does not overlap them.
+The new subscription status is set to QUEUED.
+It automatically activates the second the first one expires, ensuring continuous coverage.
+4. Territory Logic & Geofencing
+This is the most critical economic control in Shellff to prevent currency arbitrage (e.g., a US user buying a cheaper Nigerian subscription).
+The "Pool Code" Rule
+Every Listing is assigned a Pool Code (e.g., GL for Global, NG for Nigeria, GH for Ghana).
+Global (GL): Priced in USD. Available to users who have no Home Country set, or users explicitly in the Global pool.
+Local (e.g., NG): Priced in Local Currency (e.g., NGN).
+Visibility Rules (The "Local Lock")
+The Anchor: When a user first interacts with a local market or redeems a local code, their account gets homeCountry set (e.g., "NG").
+The Filter:
+Unanchored User: Sees GL (Global USD) listings.
+Anchored User (NG): Sees ONLY NG listings. They cannot see or buy Global USD listings, nor can they see listings from other regions (e.g., GH).
+Result: This forces purchasing power parity. A user in Lagos pays market-appropriate rates in Naira, while a user in New York pays in USD.
+5. Wallet & Financial Flow
+A. The Purchase (Inflow)
+When a Listener clicks "Subscribe":
+Currency Check: The system checks the Tier's currency.
+Wallet Routing:
+If Tier is USD: Funds are deducted from the user's Global Purchases Wallet.
+If Tier is Local (e.g., NGN): Funds are deducted from the user's Local Purchases Wallet (NGN).
+Escrow: The funds do not go to the Creator immediately. They are added to the currentRevenue field of the Listing.
+B. The Settlement (Outflow)
+Settlement is a manual or scheduled batch process (via Admin Console).
+Trigger: Admin clicks "Settle" on a Listing.
+The Split: The system applies the Platform/Creator split (e.g., 70/30).
+Distribution:
+Creator Share: Credited to the Creator's Earnings Wallet (Fiat).
+Platform Share: Recorded in the Revenue Ledger as platform income.
+Reset: The Listing's currentRevenue resets to 0, ready for the next cycle, but the Listing remains active.
+6. Integration: Shellff Hub vs. Patronage Tab
+Shellff Hub (The Marketplace)
+Location: Market View -> Patronage Tab.
+Purpose: This is the Shop Window.
+User Action: Here, users browse available listings, compare Tiers, filter by their region, and execute the purchase.
+Content: Users see cards displaying the Album Art, Creator Name, and "View Tiers" buttons.
+Settings -> Patronage Tab (The Management Console)
+Location: Settings View -> Rewards/Patronage Tab.
+Purpose: This is the Inventory.
+User Action: Users view their active subscriptions here.
+Data Displayed:
+Current Active Multiplier (e.g., "You are earning x1.5 vSHC").
+Ad-Shield Status (Active/Inactive).
+Renewal Dates for subscriptions.
+Toggle for "Earning Mode" (S2E on/off).
+7. The Player Connection (Utility)
+The Patronage system talks directly to the Music Player logic:
+Ad Injection: Before playing an ad, the Player checks user.patronage. If a subscription is active (or a "Day Pass" is active), the ad is skipped.
+Mining Engine: When a song finishes, the StreamService checks the user's inventory and active subscriptions. It calculates the Total Multiplier and mints the appropriate amount of vSHC to the user's Mining Wallet.
+Summary of Data Flow
+Admin/Creator creates Listing (linked to Album + Region).
+Listener (in matching Region) sees Listing in Hub.
+Listener buys Tier using Local/Global Wallet.
+System creates Subscription record + credits Listing Escrow.
+Player sees Subscription -> Activates Ad-Block & 2x Mining.
+Admin settles Listing Escrow -> Moves funds to Creator Earnings.
