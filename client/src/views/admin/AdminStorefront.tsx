@@ -184,11 +184,19 @@ export const AdminStorefront: React.FC<AdminStorefrontProps> = ({ heroSlides, se
 
     const handleSaveSegment = async () => {
         try {
-            if (editingSegment.id) {
-                await adminService.updateSegment(editingSegment.id, editingSegment);
+            let segmentId = editingSegment.id;
+            if (segmentId) {
+                await adminService.updateSegment(segmentId, editingSegment);
             } else {
-                await adminService.createSegment(editingSegment.title!, activeSegments.length, viewPlacement);
+                const newSegment = await adminService.createSegment(editingSegment.title!, activeSegments.length, viewPlacement);
+                segmentId = newSegment.id;
             }
+            
+            // Sync items if any
+            if (segmentId && editingSegment.items?.length) {
+                await adminService.syncSegmentItems(segmentId, editingSegment.items);
+            }
+            
             onNotify('success', 'Segment configuration synced.');
             setShowSegmentModal(false);
             onRefresh();

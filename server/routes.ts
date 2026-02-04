@@ -922,6 +922,37 @@ export async function registerRoutes(
     res.json({ success: true });
   });
 
+  // Bulk replace segment items - syncs all items at once
+  app.put("/api/v1/admin/storefront/segment/:id/items", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { items } = req.body;
+    if (!Array.isArray(items)) return res.status(400).json({ message: "Items array required" });
+    
+    // Delete existing items
+    await prisma.segmentItem.deleteMany({ where: { segmentId: req.params.id } });
+    
+    // Create new items
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      await prisma.segmentItem.create({
+        data: {
+          segmentId: req.params.id,
+          trackId: item.trackId || null,
+          albumId: item.albumId || item.id || null,
+          order: i,
+        },
+      });
+    }
+    
+    // Return updated segment with items
+    const segment = await prisma.segment.findUnique({
+      where: { id: req.params.id },
+      include: { items: { include: { track: true, album: true } } },
+    });
+    res.json(segment);
+  });
+
   // Hero Slides CRUD
   app.get("/api/v1/admin/storefront/hero", authMiddleware, async (req, res) => {
     const user = (req as any).user;

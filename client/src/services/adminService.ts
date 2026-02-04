@@ -59,6 +59,7 @@ export const adminService = {
     deleteHeroSlide: (id: string) => apiClient.delete(`/admin/storefront/hero/${id}`),
     createSegment: (title: string, order: number, placement: string) => apiClient.post('/admin/storefront/segment', { title, order, placement }),
     updateSegment: (id: string, data: any) => apiClient.put(`/admin/storefront/segment/${id}`, data),
+    syncSegmentItems: (segmentId: string, items: any[]) => apiClient.put(`/admin/storefront/segment/${segmentId}/items`, { items }),
 
     // Infra & Codes
     getCodeAnalytics: () => apiClient.get('/admin/codes/analytics'),

@@ -18,22 +18,20 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({ onPlay, onViewAlbum, currentTrack, isPlaying, onNavigate, user }) => {
-  // ROUTING LOGIC: If listener, show new design. If Creator/Shop/Admin, show legacy metrics dashboard (for now).
-  if (user.role === 'listener' || (user.role === 'admin' && window.location.hash === '#listener_view')) {
-      return (
-          <ListenerDashboard 
-            user={user}
-            onPlay={onPlay}
-            onViewAlbum={onViewAlbum}
-            onViewArtist={(artist: Artist) => onNavigate('artist_detail', { id: artist.id })} // Adapt navigation
-            onNavigate={onNavigate}
-            currentTrack={currentTrack}
-            isPlaying={isPlaying}
-          />
-      );
-  }
+  // All users now see the unified ListenerDashboard
+  return (
+      <ListenerDashboard 
+        user={user}
+        onPlay={onPlay}
+        onViewAlbum={onViewAlbum}
+        onViewArtist={(artist: Artist) => onNavigate('artist_detail', { id: artist.id })}
+        onNavigate={onNavigate}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+      />
+  );
 
-  // --- LEGACY / CREATOR DASHBOARD BELOW ---
+  // --- LEGACY DASHBOARD CODE BELOW (kept for reference) ---
 
   const [heroSlides, setHeroSlides] = useState<HeroSlide[]>([]);
   const [segments, setSegments] = useState<StorefrontSegment[]>([]);
