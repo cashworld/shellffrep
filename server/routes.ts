@@ -180,6 +180,9 @@ export async function registerRoutes(
       
       otpStore.set(email, { code, expires, verified: false });
       
+      // Dev-only debug field to return OTP for testing
+      const debugField = process.env.NODE_ENV !== 'production' ? { debugOtp: code } : {};
+      
       // Try to send email if configured
       if (sendEmail) {
         const subject = purpose === 'signup' 
@@ -190,11 +193,12 @@ export async function registerRoutes(
           <p>This code expires in 10 minutes.</p>
           <p>If you didn't request this code, please ignore this email.</p>
         `);
-        res.json({ success: true, message: "OTP sent to email" });
-      } else {
-        // In development mode without email configured, return the code for testing
         console.log(`[OTP] Code for ${email}: ${code}`);
-        res.json({ success: true, message: "OTP generated", devCode: code });
+        res.json({ success: true, message: "OTP sent to email", ...debugField });
+      } else {
+        // In development mode without email configured
+        console.log(`[OTP] Code for ${email}: ${code}`);
+        res.json({ success: true, message: "OTP generated", ...debugField });
       }
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to send OTP" });
