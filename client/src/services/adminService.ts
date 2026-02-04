@@ -41,8 +41,8 @@ export const adminService = {
 
     // Content
     getPendingAlbums: () => apiClient.get<any[]>('/admin/content/pending-albums'),
-    approveAlbum: (id: string) => apiClient.post(`/admin/content/${id}/approve`, {}),
-    rejectAlbum: (id: string, reason: string) => apiClient.post(`/admin/content/${id}/reject`, { reason }),
+    approveAlbum: (id: string) => apiClient.put(`/admin/content/albums/${id}/approve`, {}),
+    rejectAlbum: (id: string, reason: string) => apiClient.put(`/admin/content/albums/${id}/reject`, { reason }),
     takedownContent: (id: string, reason: string) => apiClient.post(`/admin/content/takedown`, { targetId: id, reason }),
     searchLiveContent: (q: string) => apiClient.get<any[]>(`/admin/content/search?q=${encodeURIComponent(q)}`),
     

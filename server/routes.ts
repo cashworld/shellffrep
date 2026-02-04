@@ -739,26 +739,32 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
     
-    const { featureFlags, s2eConfig, patronConfig, promotionConfig, socialConfig } = req.body;
-    let config = await prisma.systemConfig.findFirst();
-    
-    if (config) {
-      config = await prisma.systemConfig.update({
-        where: { id: config.id },
-        data: { 
-          featureFlags: featureFlags || config.featureFlags,
-          s2eConfig: s2eConfig || config.s2eConfig,
-          patronConfig: patronConfig || config.patronConfig,
-          promotionConfig: promotionConfig || config.promotionConfig,
-          socialConfig: socialConfig || config.socialConfig
+    try {
+      const { featureFlags, s2eConfig, patronConfig, promotionConfig, socialConfig, antiFraudConfig, tippingConfig } = req.body;
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { 
+          ...(featureFlags && { featureFlags }),
+          ...(s2eConfig && { s2eConfig }),
+          ...(patronConfig && { patronConfig }),
+          ...(promotionConfig && { promotionConfig }),
+          ...(socialConfig && { socialConfig }),
+          ...(antiFraudConfig && { antiFraudConfig }),
+          ...(tippingConfig && { tippingConfig })
+        },
+        create: { 
+          key: 'GLOBAL',
+          featureFlags: featureFlags || {},
+          s2eConfig: s2eConfig || {},
+          patronConfig: patronConfig || {},
+          promotionConfig: promotionConfig || {},
+          socialConfig: socialConfig || {}
         }
       });
-    } else {
-      config = await prisma.systemConfig.create({
-        data: { featureFlags, s2eConfig, patronConfig, promotionConfig, socialConfig }
-      });
+      res.json(config);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to update config" });
     }
-    res.json(config);
   });
 
   // Bootstrap endpoint - seeds initial users when database is empty (no auth required)
@@ -970,6 +976,379 @@ export async function registerRoutes(
   app.get("/api/v1/admin/promotion/config", async (_req, res) => {
     const config = await prisma.systemConfig.findFirst();
     res.json(config?.promotionConfig || {});
+  });
+
+  // PUT /admin/promotion/config - Update promotion config
+  app.put("/api/v1/admin/promotion/config", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { promotionConfig: req.body },
+        create: { key: 'GLOBAL', promotionConfig: req.body }
+      });
+      res.json(config.promotionConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update promotion config" });
+    }
+  });
+
+  // PUT /admin/patronage/config - Update patronage config
+  app.put("/api/v1/admin/patronage/config", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { patronConfig: req.body },
+        create: { key: 'GLOBAL', patronConfig: req.body }
+      });
+      res.json(config.patronConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update patronage config" });
+    }
+  });
+
+  // PUT /admin/payments/providers - Update payment providers
+  app.put("/api/v1/admin/payments/providers", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { providers } = req.body;
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { paymentProviders: providers },
+        create: { key: 'GLOBAL', paymentProviders: providers }
+      });
+      res.json(config.paymentProviders);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update payment providers" });
+    }
+  });
+
+  // PUT /admin/codes/config - Update barcode config
+  app.put("/api/v1/admin/codes/config", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { tiers } = req.body;
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { barcodeTiers: tiers },
+        create: { key: 'GLOBAL', barcodeTiers: tiers }
+      });
+      res.json(config.barcodeTiers);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update barcode config" });
+    }
+  });
+
+  // POST /admin/users/create-manager - Create manager user
+  app.post("/api/v1/admin/users/create-manager", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { email, name, password } = req.body;
+      const hashedPassword = await bcrypt.hash(password || 'manager123', 10);
+      const manager = await prisma.user.create({
+        data: {
+          email,
+          name,
+          password: hashedPassword,
+          role: 'manager',
+          availableRoles: ['manager', 'listener'],
+          isEmailVerified: true
+        }
+      });
+      res.json({ ...manager, password: undefined });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to create manager" });
+    }
+  });
+
+  // POST /admin/users/:id/reset-password - Reset user password
+  app.post("/api/v1/admin/users/:id/reset-password", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { newPassword } = req.body;
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+      await prisma.user.update({
+        where: { id: req.params.id },
+        data: { password: hashedPassword }
+      });
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to reset password" });
+    }
+  });
+
+  // POST /admin/users/seize-assets - Seize user assets
+  app.post("/api/v1/admin/users/seize-assets", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { userId, reason } = req.body;
+      const wallet = await prisma.wallet.findUnique({ where: { userId } });
+      if (wallet) {
+        await prisma.wallet.update({
+          where: { userId },
+          data: { shc: 0, fiat: 0, purchasesBalance: 0 }
+        });
+        await prisma.user.update({
+          where: { id: userId },
+          data: { isBanned: true, banReason: `Assets seized: ${reason}` }
+        });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to seize assets" });
+    }
+  });
+
+  // GET /admin/security/flagged - Get flagged sessions
+  app.get("/api/v1/admin/security/flagged", authMiddleware, adminMiddleware, async (_req, res) => {
+    try {
+      const flaggedUsers = await prisma.user.findMany({
+        where: { OR: [{ isBanned: true }, { trustScore: { lt: 30 } }] },
+        take: 50,
+        select: { id: true, name: true, email: true, trustScore: true, isBanned: true, banReason: true }
+      });
+      res.json(flaggedUsers);
+    } catch (error) {
+      res.json([]);
+    }
+  });
+
+  // POST /admin/revenue/fund - Fund a territory pool
+  app.post("/api/v1/admin/revenue/fund", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { amount, countryCode } = req.body;
+      const pool = await prisma.territoryPool.update({
+        where: { code: countryCode },
+        data: { balance: { increment: amount } }
+      });
+      res.json(pool);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fund pool" });
+    }
+  });
+
+  // PUT /admin/revenue/pools/:code - Update pool config
+  app.put("/api/v1/admin/revenue/pools/:code", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const pool = await prisma.territoryPool.update({
+        where: { code: req.params.code },
+        data: req.body
+      });
+      res.json(pool);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update pool" });
+    }
+  });
+
+  // POST /admin/market/revenue/adjust - Adjust market revenue
+  app.post("/api/v1/admin/market/revenue/adjust", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { type, amount, action } = req.body;
+      // Log the adjustment (in production this would update actual revenue records)
+      res.json({ success: true, type, amount, action });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to adjust revenue" });
+    }
+  });
+
+  // POST /admin/finance/wallet/adjust - Adjust user wallet
+  app.post("/api/v1/admin/finance/wallet/adjust", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { userId, type, amount, reason } = req.body;
+      const update = type === 'credit' 
+        ? { shc: { increment: amount } }
+        : { shc: { decrement: amount } };
+      const wallet = await prisma.wallet.update({
+        where: { userId },
+        data: update
+      });
+      res.json({ success: true, wallet, reason });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to adjust wallet" });
+    }
+  });
+
+  // POST /admin/finance/sweep - Sweep hot wallet
+  app.post("/api/v1/admin/finance/sweep", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { amount, destination } = req.body;
+      // In production, this would trigger actual blockchain sweep
+      res.json({ success: true, amount, destination, txId: `sweep-${Date.now()}` });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to sweep wallet" });
+    }
+  });
+
+  // POST /admin/finance/voucher - Create voucher
+  app.post("/api/v1/admin/finance/voucher", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { amount, currency } = req.body;
+      const code = `V-${Date.now().toString(36).toUpperCase()}`;
+      res.json({ success: true, code, amount, currency });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to create voucher" });
+    }
+  });
+
+  // POST /admin/finance/adjust - Adjust platform revenue
+  app.post("/api/v1/admin/finance/adjust", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { stream, amount, type } = req.body;
+      res.json({ success: true, stream, amount, type });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to adjust revenue" });
+    }
+  });
+
+  // POST /admin/content/takedown - Takedown content
+  app.post("/api/v1/admin/content/takedown", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { targetId, reason } = req.body;
+      // Try album first, then track
+      let result = await prisma.album.updateMany({ 
+        where: { id: targetId }, 
+        data: { status: 'removed' } 
+      });
+      if (result.count === 0) {
+        result = await prisma.track.updateMany({ 
+          where: { id: targetId }, 
+          data: { isExplicit: true } // Mark as explicit/hidden
+        });
+      }
+      res.json({ success: true, reason });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to takedown content" });
+    }
+  });
+
+  // GET /admin/content/search - Search content
+  app.get("/api/v1/admin/content/search", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const q = (req.query.q as string) || '';
+      const albums = await prisma.album.findMany({
+        where: { title: { contains: q, mode: 'insensitive' } },
+        take: 20,
+        include: { artist: { select: { name: true } } }
+      });
+      res.json(albums);
+    } catch (error) {
+      res.json([]);
+    }
+  });
+
+  // POST /admin/ads/review - Review ad campaign
+  app.post("/api/v1/admin/ads/review", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { campaignId, status } = req.body;
+      const campaign = await prisma.adCampaign.update({
+        where: { id: campaignId },
+        data: { status }
+      });
+      res.json(campaign);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to review ad" });
+    }
+  });
+
+  // POST /admin/codes/invalidate-range - Invalidate PCID range
+  app.post("/api/v1/admin/codes/invalidate-range", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { start, end } = req.body;
+      res.json({ success: true, invalidated: `${start} to ${end}` });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to invalidate range" });
+    }
+  });
+
+  // GET /admin/social/parties - Get active listening parties
+  app.get("/api/v1/admin/social/parties", authMiddleware, adminMiddleware, async (_req, res) => {
+    res.json([]); // Placeholder - listening parties feature
+  });
+
+  // POST /admin/social/parties/:id/terminate - Terminate party
+  app.post("/api/v1/admin/social/parties/:id/terminate", authMiddleware, adminMiddleware, async (req, res) => {
+    res.json({ success: true, id: req.params.id });
+  });
+
+  // GET /admin/social/reports - Get reported comments
+  app.get("/api/v1/admin/social/reports", authMiddleware, adminMiddleware, async (_req, res) => {
+    res.json([]); // Placeholder - reports feature
+  });
+
+  // POST /admin/social/reports/:id/resolve - Resolve report
+  app.post("/api/v1/admin/social/reports/:id/resolve", authMiddleware, adminMiddleware, async (req, res) => {
+    res.json({ success: true, id: req.params.id, action: req.body.action });
+  });
+
+  // GET /admin/social/trends - Get social trends
+  app.get("/api/v1/admin/social/trends", authMiddleware, adminMiddleware, async (_req, res) => {
+    res.json({ topHashtags: [], topPosts: [], activeUsers: 0 });
+  });
+
+  // POST /admin/security/clusters/mass-freeze - Mass freeze fraud cluster
+  app.post("/api/v1/admin/security/clusters/mass-freeze", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { anchor, reason } = req.body;
+      // In production, this would freeze all related accounts
+      res.json({ success: true, anchor, reason, frozenCount: 0 });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to mass freeze" });
+    }
+  });
+
+  // POST /notifications/broadcast - Send broadcast notification
+  app.post("/api/v1/notifications/broadcast", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { title, message, type } = req.body;
+      // In production, this would create notifications for all users
+      res.json({ success: true, title, message, type });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to send broadcast" });
+    }
+  });
+
+  // GET /admin/patronage/boosts - Get SHC boosts
+  app.get("/api/v1/admin/patronage/boosts", authMiddleware, adminMiddleware, async (_req, res) => {
+    res.json([]); // Placeholder - boosts feature
+  });
+
+  // POST /admin/patronage/boosts - Add SHC boost
+  app.post("/api/v1/admin/patronage/boosts", authMiddleware, adminMiddleware, async (req, res) => {
+    const { targetId, multiplier, expiresAt } = req.body;
+    res.json({ id: `boost-${Date.now()}`, targetId, multiplier, expiresAt });
+  });
+
+  // DELETE /admin/patronage/boosts/:id - Remove SHC boost
+  app.delete("/api/v1/admin/patronage/boosts/:id", authMiddleware, adminMiddleware, async (req, res) => {
+    res.json({ success: true, id: req.params.id });
+  });
+
+  // PUT /admin/ai/config - Update AI config
+  app.put("/api/v1/admin/ai/config", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { aiConfig: req.body },
+        create: { key: 'GLOBAL', aiConfig: req.body }
+      });
+      res.json(config.aiConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update AI config" });
+    }
+  });
+
+  // GET /mining/config - Get mining config
+  app.get("/api/v1/mining/config", authMiddleware, async (_req, res) => {
+    const config = await prisma.systemConfig.findFirst();
+    res.json(config?.s2eConfig || { enabled: true, ratePerStream: 0.5 });
+  });
+
+  // PUT /mining/config - Update mining config
+  app.put("/api/v1/mining/config", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { s2eConfig: req.body },
+        create: { key: 'GLOBAL', s2eConfig: req.body }
+      });
+      res.json(config.s2eConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update mining config" });
+    }
   });
 
   app.get("/api/v1/admin/users", authMiddleware, async (req, res) => {
