@@ -1940,9 +1940,20 @@ export async function registerRoutes(
 
   app.post("/api/v1/admin/vault/configs", authMiddleware, adminMiddleware, async (req, res) => {
     try {
-      const existingConfig = await prisma.systemConfig.findFirst();
+      const { country } = req.body;
+      if (!country) return res.status(400).json({ message: "Country is required" });
+      
+      const existingConfig = await prisma.systemConfig.findFirst({ where: { key: 'GLOBAL' } });
       const configs = existingConfig?.barcodeConfig as any[] || [];
-      configs.push(req.body);
+      
+      // Check for duplicate country - update existing or add new
+      const existingIndex = configs.findIndex((c: any) => c.country === country);
+      if (existingIndex >= 0) {
+        configs[existingIndex] = { ...configs[existingIndex], ...req.body };
+      } else {
+        configs.push(req.body);
+      }
+      
       const config = await prisma.systemConfig.upsert({
         where: { key: 'GLOBAL' },
         update: { barcodeConfig: configs },
@@ -2422,122 +2433,151 @@ export async function registerRoutes(
     }
   });
 
-  // Inject external revenue
+  // Inject external revenue (transactional)
   app.post("/api/v1/market/admin/ventures/inject", authMiddleware, adminMiddleware, async (req, res) => {
     try {
       const { ventureId, amount, source } = req.body;
-      const venture = await prisma.venture.findUnique({ where: { id: ventureId } });
-      if (!venture) return res.status(404).json({ message: "Venture not found" });
+      const parsedAmount = parseFloat(amount) || 0;
+      if (parsedAmount <= 0) return res.status(400).json({ message: "Invalid amount" });
 
-      // Calculate per-key yield
-      const keysSold = venture.keysSold || 1;
-      const perKeyAmount = amount / keysSold;
+      const result = await prisma.$transaction(async (tx) => {
+        const venture = await tx.venture.findUnique({ where: { id: ventureId } });
+        if (!venture) throw new Error("Venture not found");
 
-      await prisma.venture.update({
-        where: { id: ventureId },
-        data: { 
-          revenueAccrued: { increment: amount },
-          currentYieldPerKey: { increment: perKeyAmount }
-        }
+        // Calculate per-key yield
+        const keysSold = venture.keysSold || 1;
+        const perKeyAmount = parsedAmount / keysSold;
+        const currentYield = parseFloat(venture.currentYieldPerKey?.toString() || "0");
+
+        await tx.venture.update({
+          where: { id: ventureId },
+          data: { 
+            revenueAccrued: { increment: parsedAmount },
+            currentYieldPerKey: currentYield + perKeyAmount
+          }
+        });
+
+        return { perKeyAmount };
       });
 
-      res.json({ success: true, message: "Revenue injected", perKeyYield: perKeyAmount });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to inject revenue" });
+      res.json({ success: true, message: "Revenue injected", perKeyYield: result.perKeyAmount });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to inject revenue" });
     }
   });
 
-  // Manual add node holder
+  // Manual add node holder (transactional with constraints)
   app.post("/api/v1/market/admin/ventures/manual-add", authMiddleware, adminMiddleware, async (req, res) => {
     try {
       const { ventureId, userId } = req.body;
-      const venture = await prisma.venture.findUnique({ where: { id: ventureId } });
-      if (!venture) return res.status(404).json({ message: "Venture not found" });
+      if (!ventureId || !userId) return res.status(400).json({ message: "ventureId and userId required" });
 
-      // Check for existing holding
-      const existing = await prisma.ventureKey.findFirst({
-        where: { ventureId, userId }
-      });
-      
-      if (existing) {
-        await prisma.ventureKey.update({
-          where: { id: existing.id },
-          data: { quantity: { increment: 1 } }
-        });
-      } else {
-        await prisma.ventureKey.create({
-          data: {
-            ventureId,
-            userId,
-            quantity: 1,
-            purchasePrice: 0,
-            purchaseCurrency: venture.baseCurrency || "USD"
-          }
-        });
-      }
+      await prisma.$transaction(async (tx) => {
+        const venture = await tx.venture.findUnique({ where: { id: ventureId } });
+        if (!venture) throw new Error("Venture not found");
 
-      await prisma.venture.update({
-        where: { id: ventureId },
-        data: { keysSold: { increment: 1 } }
+        // Check totalKeys constraint
+        if (venture.keysSold >= venture.totalKeys) {
+          throw new Error("All keys have been sold");
+        }
+
+        // Check for existing holding and maxKeysPerUser constraint
+        const existing = await tx.ventureKey.findFirst({
+          where: { ventureId, userId }
+        });
+        
+        const maxKeys = venture.maxKeysPerUser || 1;
+        if (existing && !venture.allowMultipleKeys) {
+          throw new Error("User already owns a key and multiple keys not allowed");
+        }
+        if (existing && existing.quantity >= maxKeys) {
+          throw new Error(`User already owns maximum allowed keys (${maxKeys})`);
+        }
+        
+        if (existing) {
+          await tx.ventureKey.update({
+            where: { id: existing.id },
+            data: { quantity: { increment: 1 } }
+          });
+        } else {
+          await tx.ventureKey.create({
+            data: {
+              ventureId,
+              userId,
+              quantity: 1,
+              purchasePrice: 0,
+              purchaseCurrency: venture.baseCurrency || "USD"
+            }
+          });
+        }
+
+        await tx.venture.update({
+          where: { id: ventureId },
+          data: { keysSold: { increment: 1 } }
+        });
       });
 
       res.json({ success: true, message: "Node assigned" });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to assign node" });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to assign node" });
     }
   });
 
-  // Treasury distribution
+  // Treasury distribution (transactional)
   app.post("/api/v1/market/admin/ventures/:id/treasury/distribute", authMiddleware, adminMiddleware, async (req, res) => {
     try {
       const { currency } = req.body;
-      const venture = await prisma.venture.findUnique({ where: { id: req.params.id } });
-      if (!venture) return res.status(404).json({ message: "Venture not found" });
 
-      const treasuryBalance = Number(venture.revenueAccrued || 0);
-      if (treasuryBalance <= 0) return res.status(400).json({ message: "No treasury balance" });
+      const result = await prisma.$transaction(async (tx) => {
+        const venture = await tx.venture.findUnique({ where: { id: req.params.id } });
+        if (!venture) throw new Error("Venture not found");
 
-      // Get all key holders
-      const keys = await prisma.ventureKey.findMany({ where: { ventureId: venture.id } });
-      const totalKeys = keys.reduce((sum, k) => sum + k.quantity, 0) || 1;
-      const perKeyPayout = treasuryBalance / totalKeys;
+        const treasuryBalance = Number(venture.revenueAccrued || 0);
+        if (treasuryBalance <= 0) throw new Error("No treasury balance");
 
-      // Credit each holder's wallet
-      for (const key of keys) {
-        const payout = perKeyPayout * key.quantity;
-        await prisma.wallet.upsert({
-          where: { userId: key.userId },
-          update: { fiatBalance: { increment: payout } },
-          create: { userId: key.userId, fiatBalance: payout, vShcBalance: 0, shcBalance: 0, lockedShc: 0 }
+        // Get all key holders
+        const keys = await tx.ventureKey.findMany({ where: { ventureId: venture.id } });
+        const totalKeys = keys.reduce((sum, k) => sum + k.quantity, 0) || 1;
+        const perKeyPayout = treasuryBalance / totalKeys;
+
+        // Credit each holder's wallet atomically
+        for (const key of keys) {
+          const payout = perKeyPayout * key.quantity;
+          await tx.wallet.upsert({
+            where: { userId: key.userId },
+            update: { fiatBalance: { increment: payout } },
+            create: { userId: key.userId, fiatBalance: payout, vShcBalance: 0, shcBalance: 0, lockedShc: 0 }
+          });
+        }
+
+        // Reset venture revenue
+        await tx.venture.update({
+          where: { id: venture.id },
+          data: { revenueAccrued: 0 }
         });
-      }
 
-      // Reset venture revenue
-      await prisma.venture.update({
-        where: { id: venture.id },
-        data: { revenueAccrued: 0 }
+        return { treasuryBalance, baseCurrency: venture.baseCurrency };
       });
 
-      res.json({ success: true, distributed: treasuryBalance, baseCurrency: venture.baseCurrency });
-    } catch (error) {
+      res.json({ success: true, distributed: result.treasuryBalance, baseCurrency: result.baseCurrency });
+    } catch (error: any) {
       console.error("Treasury distribution error:", error);
-      res.status(500).json({ message: "Failed to distribute treasury" });
+      res.status(400).json({ message: error.message || "Failed to distribute treasury" });
     }
   });
 
-  // Revenue adjustment for shield
+  // Revenue adjustment for shield (matches frontend: type, amount, action)
   app.post("/api/v1/admin/market/revenue/adjust", authMiddleware, adminMiddleware, async (req, res) => {
     try {
-      const { region, amount, reason } = req.body;
+      const { type, amount, action } = req.body;
       // Store adjustment in system config ledger
-      const config = await prisma.systemConfig.findFirst();
+      const config = await prisma.systemConfig.findFirst({ where: { key: 'GLOBAL' } });
       const ledger = (config?.revenueLedger as any[]) || [];
       ledger.push({
-        region,
-        amount,
-        reason,
-        timestamp: new Date().toISOString(),
-        type: "ADJUSTMENT"
+        type,
+        amount: parseFloat(amount) || 0,
+        action,
+        timestamp: new Date().toISOString()
       });
       
       await prisma.systemConfig.upsert({
