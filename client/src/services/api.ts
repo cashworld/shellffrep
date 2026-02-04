@@ -3,8 +3,8 @@ import axios, { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } 
 import { MOCK_ALBUMS, MOCK_ARTISTS, MOCK_TRACKS, MOCK_FEED, MOCK_NOTIFICATIONS, HERO_SLIDES, INITIAL_STOREFRONT_LAYOUT, INITIAL_TAXONOMY, MOCK_VENTURES, MOCK_MARKET_ITEMS, MOCK_INVENTORY_ITEMS, MOCK_ALICE_PORTFOLIO, MOCK_PATRONAGE_LISTINGS } from '../constants';
 import { User, AdminDashboardStats, FeatureFlags, Playlist, WalletBalance } from '../types';
 
-// Environment variable for API URL (defaults to localhost for dev, update for prod)
-export const API_BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:3001/api/v1';
+// Environment variable for API URL (defaults to same-origin for Replit)
+export const API_BASE_URL = import.meta.env?.VITE_API_URL || '/api/v1';
 const USE_MOCK = import.meta.env?.VITE_USE_MOCK !== 'false'; // Default to TRUE for preview/demo
 
 // --- MOCK STATE PERSISTENCE ---

@@ -2,9 +2,16 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import cors from "cors";
 
 const app = express();
 const httpServer = createServer(app);
+
+// Enable CORS for development
+app.use(cors({
+  origin: true,
+  credentials: true
+}));
 
 declare module "http" {
   interface IncomingMessage {
