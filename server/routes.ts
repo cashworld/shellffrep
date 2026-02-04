@@ -849,6 +849,129 @@ export async function registerRoutes(
     ]);
   });
 
+  // ===== ADMIN STOREFRONT ROUTES =====
+  app.get("/api/v1/admin/storefront/segments", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const segments = await prisma.segment.findMany({
+      include: { items: { include: { track: true, album: true } } },
+      orderBy: { order: "asc" }
+    });
+    res.json(segments);
+  });
+
+  app.post("/api/v1/admin/storefront/segment", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { title, placement, type, layout, order, isActive, isRandom, isAiCurated, targetRegions } = req.body;
+    if (!title) return res.status(400).json({ message: "Title is required" });
+    const segment = await prisma.segment.create({
+      data: {
+        title,
+        placement: placement || "DASHBOARD",
+        type: type || "MIX",
+        layout: layout || "carousel",
+        order: order || 0,
+        isActive: isActive !== false,
+        isRandom: isRandom || false,
+        isAiCurated: isAiCurated || false,
+        targetRegions: targetRegions || null
+      }
+    });
+    res.json(segment);
+  });
+
+  app.put("/api/v1/admin/storefront/segment/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { title, placement, type, layout, order, isActive, isRandom, isAiCurated, targetRegions } = req.body;
+    const segment = await prisma.segment.update({
+      where: { id: req.params.id },
+      data: { title, placement, type, layout, order, isActive, isRandom, isAiCurated, targetRegions }
+    });
+    res.json(segment);
+  });
+
+  app.delete("/api/v1/admin/storefront/segment/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    await prisma.segment.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  });
+
+  app.post("/api/v1/admin/storefront/segment/:id/items", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { trackId, albumId, order } = req.body;
+    const item = await prisma.segmentItem.create({
+      data: {
+        segmentId: req.params.id,
+        trackId: trackId || null,
+        albumId: albumId || null,
+        order: order || 0
+      },
+      include: { track: true, album: true }
+    });
+    res.json(item);
+  });
+
+  app.delete("/api/v1/admin/storefront/segment/:segmentId/items/:itemId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    await prisma.segmentItem.delete({ where: { id: req.params.itemId } });
+    res.json({ success: true });
+  });
+
+  // Hero Slides CRUD
+  app.get("/api/v1/admin/storefront/hero", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const slides = await prisma.heroSlide.findMany({ orderBy: { order: "asc" } });
+    res.json(slides);
+  });
+
+  app.post("/api/v1/admin/storefront/hero", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { type, title, subtitle, description, image, badge, primaryCta, secondaryCta, stats, order, isActive, targetRegions } = req.body;
+    if (!title || !image) return res.status(400).json({ message: "Title and image are required" });
+    const slide = await prisma.heroSlide.create({
+      data: {
+        type: type || "album",
+        title,
+        subtitle: subtitle || "",
+        description,
+        image,
+        badge,
+        primaryCta,
+        secondaryCta,
+        stats,
+        order: order || 0,
+        isActive: isActive !== false,
+        targetRegions
+      }
+    });
+    res.json(slide);
+  });
+
+  app.put("/api/v1/admin/storefront/hero/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { type, title, subtitle, description, image, badge, primaryCta, secondaryCta, stats, order, isActive, targetRegions } = req.body;
+    const slide = await prisma.heroSlide.update({
+      where: { id: req.params.id },
+      data: { type, title, subtitle, description, image, badge, primaryCta, secondaryCta, stats, order, isActive, targetRegions }
+    });
+    res.json(slide);
+  });
+
+  app.delete("/api/v1/admin/storefront/hero/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    await prisma.heroSlide.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  });
+
   // ===== DEVOPS ROUTES =====
   app.get("/api/v1/devops/deployments", authMiddleware, async (req, res) => {
     res.json([{ id: "1", version: "1.0.0", status: "deployed", timestamp: new Date().toISOString() }]);
