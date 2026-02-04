@@ -107,7 +107,7 @@ export const Upload: React.FC = () => {
                 <div className="h-8 w-[1px] bg-shellff-gray"></div>
                 <div>
                     <p className="text-[10px] text-shellff-neutral uppercase flex items-center gap-1"><Activity size={10} className="text-shellff-purple"/> Global Wallet</p>
-                    <p className="text-xl font-bold text-shellff-purple">${(balance.purchasesBalance ?? 0).toFixed(2)}</p>
+                    <p className="text-xl font-bold text-shellff-purple">${Number(balance.purchasesBalance ?? 0).toFixed(2)}</p>
                 </div>
             </div>
         </div>
