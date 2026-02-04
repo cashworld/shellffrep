@@ -2328,6 +2328,230 @@ export async function registerRoutes(
     res.json(album);
   });
 
+  // ===== ADMIN VENTURES ROUTES =====
+  
+  // Create system venture
+  app.post("/api/v1/market/admin/ventures/create", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { title, type, scope, fundingGoal, keyPrice, totalKeys, baseCurrency, forceLocalCurrency, 
+              description, creatorId, coverArt, presentationMedia, incomeConfig, allowMultipleKeys, maxKeysPerUser } = req.body;
+      
+      // Verify creator exists by SCI
+      const creator = await prisma.user.findFirst({
+        where: { OR: [{ id: creatorId }, { sci: creatorId }] }
+      });
+      if (!creator) return res.status(404).json({ message: "Creator not found" });
+
+      const venture = await prisma.venture.create({
+        data: {
+          title,
+          type: type || "ALBUM",
+          scope: scope || "PROJECT",
+          description: description || "",
+          fundingGoal: parseFloat(fundingGoal) || 5000,
+          keyPrice: parseFloat(keyPrice) || 10,
+          totalKeys: parseInt(totalKeys) || 500,
+          baseCurrency: baseCurrency || "USD",
+          forceLocalCurrency: forceLocalCurrency || false,
+          coverArt: coverArt || "",
+          status: "FUNDING",
+          creatorId: creator.id,
+          allowMultipleKeys: allowMultipleKeys || false,
+          maxKeysPerUser: maxKeysPerUser || 1,
+          keysSold: 0,
+          currentFunding: 0,
+          revenueAccrued: 0
+        }
+      });
+      res.json(venture);
+    } catch (error) {
+      console.error("Create venture error:", error);
+      res.status(500).json({ message: "Failed to create venture" });
+    }
+  });
+
+  // Update venture status
+  app.put("/api/v1/admin/ventures/status/:id", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { status } = req.body;
+      const venture = await prisma.venture.update({
+        where: { id: req.params.id },
+        data: { status }
+      });
+      res.json(venture);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update venture status" });
+    }
+  });
+
+  // Update venture details
+  app.put("/api/v1/market/admin/ventures/:id/details", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { title, description, roiProjection, targetDemographics, allowMultipleKeys, maxKeysPerUser } = req.body;
+      const venture = await prisma.venture.update({
+        where: { id: req.params.id },
+        data: { 
+          title,
+          description,
+          roiProjection,
+          targetDemographics,
+          allowMultipleKeys,
+          maxKeysPerUser
+        }
+      });
+      res.json(venture);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update venture details" });
+    }
+  });
+
+  // Link venture to content
+  app.put("/api/v1/market/admin/ventures/:id/link", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { contentId, divertPercent } = req.body;
+      const venture = await prisma.venture.update({
+        where: { id: req.params.id },
+        data: { 
+          publishedContentId: contentId,
+          yieldDivertPercent: divertPercent || 20
+        }
+      });
+      res.json(venture);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to link content" });
+    }
+  });
+
+  // Inject external revenue
+  app.post("/api/v1/market/admin/ventures/inject", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { ventureId, amount, source } = req.body;
+      const venture = await prisma.venture.findUnique({ where: { id: ventureId } });
+      if (!venture) return res.status(404).json({ message: "Venture not found" });
+
+      // Calculate per-key yield
+      const keysSold = venture.keysSold || 1;
+      const perKeyAmount = amount / keysSold;
+
+      await prisma.venture.update({
+        where: { id: ventureId },
+        data: { 
+          revenueAccrued: { increment: amount },
+          currentYieldPerKey: { increment: perKeyAmount }
+        }
+      });
+
+      res.json({ success: true, message: "Revenue injected", perKeyYield: perKeyAmount });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to inject revenue" });
+    }
+  });
+
+  // Manual add node holder
+  app.post("/api/v1/market/admin/ventures/manual-add", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { ventureId, userId } = req.body;
+      const venture = await prisma.venture.findUnique({ where: { id: ventureId } });
+      if (!venture) return res.status(404).json({ message: "Venture not found" });
+
+      // Check for existing holding
+      const existing = await prisma.ventureKey.findFirst({
+        where: { ventureId, userId }
+      });
+      
+      if (existing) {
+        await prisma.ventureKey.update({
+          where: { id: existing.id },
+          data: { quantity: { increment: 1 } }
+        });
+      } else {
+        await prisma.ventureKey.create({
+          data: {
+            ventureId,
+            userId,
+            quantity: 1,
+            purchasePrice: 0,
+            purchaseCurrency: venture.baseCurrency || "USD"
+          }
+        });
+      }
+
+      await prisma.venture.update({
+        where: { id: ventureId },
+        data: { keysSold: { increment: 1 } }
+      });
+
+      res.json({ success: true, message: "Node assigned" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to assign node" });
+    }
+  });
+
+  // Treasury distribution
+  app.post("/api/v1/market/admin/ventures/:id/treasury/distribute", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { currency } = req.body;
+      const venture = await prisma.venture.findUnique({ where: { id: req.params.id } });
+      if (!venture) return res.status(404).json({ message: "Venture not found" });
+
+      const treasuryBalance = Number(venture.revenueAccrued || 0);
+      if (treasuryBalance <= 0) return res.status(400).json({ message: "No treasury balance" });
+
+      // Get all key holders
+      const keys = await prisma.ventureKey.findMany({ where: { ventureId: venture.id } });
+      const totalKeys = keys.reduce((sum, k) => sum + k.quantity, 0) || 1;
+      const perKeyPayout = treasuryBalance / totalKeys;
+
+      // Credit each holder's wallet
+      for (const key of keys) {
+        const payout = perKeyPayout * key.quantity;
+        await prisma.wallet.upsert({
+          where: { userId: key.userId },
+          update: { fiatBalance: { increment: payout } },
+          create: { userId: key.userId, fiatBalance: payout, vShcBalance: 0, shcBalance: 0, lockedShc: 0 }
+        });
+      }
+
+      // Reset venture revenue
+      await prisma.venture.update({
+        where: { id: venture.id },
+        data: { revenueAccrued: 0 }
+      });
+
+      res.json({ success: true, distributed: treasuryBalance, baseCurrency: venture.baseCurrency });
+    } catch (error) {
+      console.error("Treasury distribution error:", error);
+      res.status(500).json({ message: "Failed to distribute treasury" });
+    }
+  });
+
+  // Revenue adjustment for shield
+  app.post("/api/v1/admin/market/revenue/adjust", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { region, amount, reason } = req.body;
+      // Store adjustment in system config ledger
+      const config = await prisma.systemConfig.findFirst();
+      const ledger = (config?.revenueLedger as any[]) || [];
+      ledger.push({
+        region,
+        amount,
+        reason,
+        timestamp: new Date().toISOString(),
+        type: "ADJUSTMENT"
+      });
+      
+      await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { revenueLedger: ledger },
+        create: { key: 'GLOBAL', revenueLedger: ledger }
+      });
+      
+      res.json({ success: true, message: "Revenue adjusted" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to adjust revenue" });
+    }
+  });
+
   // ===== HEALTH CHECK =====
   app.get("/api/v1/health", (_req, res) => {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
