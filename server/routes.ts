@@ -102,6 +102,26 @@ export async function registerRoutes(
     }
   });
 
+  // Validate credentials without creating a session (for OTP flow step 1)
+  app.post("/api/v1/auth/validate", async (req, res) => {
+    try {
+      const { email, password } = req.body;
+      
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+      
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (!user || !(await bcrypt.compare(password, user.password))) {
+        return res.status(401).json({ message: "Invalid credentials" });
+      }
+      
+      res.json({ user: { ...user, password: undefined } });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Validation failed" });
+    }
+  });
+
   app.post("/api/v1/auth/login", async (req, res) => {
     try {
       const { email, password } = req.body;

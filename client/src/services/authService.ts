@@ -6,23 +6,20 @@ export const generateSci = () => `SCI${Math.floor(100000 + Math.random() * 90000
 
 export const authService = {
   validateCredentials: async (email: string, password: string): Promise<User | null> => {
-    // In mock, allow any simple valid email
-    if (email.includes('@') && password.length > 5) {
-        // Return a mock user object immediately for step 1 of login flow
-        const name = email.split('@')[0];
-        // Note: Actual role will be determined by server in real app. Mocking here.
-        // We return a "pre-auth" user object
+    try {
+      const data: any = await apiClient.post('/auth/validate', { email, password });
+      if (data && data.user) {
         return {
-            id: `u-${Date.now()}`,
-            name: name.charAt(0).toUpperCase() + name.slice(1),
-            email,
-            role: 'listener', // Default assumption, backend corrects this
-            availableRoles: ['listener'],
-            avatar: `https://ui-avatars.com/api/?name=${name}&background=random`,
-            isAuthenticated: false
+          ...data.user,
+          availableRoles: data.user.availableRoles || [data.user.role || 'listener'],
+          isAuthenticated: false
         };
+      }
+      return null;
+    } catch (e: any) {
+      console.error('Validate credentials error:', e);
+      return null;
     }
-    return null;
   },
 
   sendOtp: async (email: string, purpose: 'signup' | 'login' | 'reset' = 'login'): Promise<{ message: string, devCode?: string }> => {

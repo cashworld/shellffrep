@@ -96,12 +96,9 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
     setError(null);
 
     try {
-      // In real backend, validateCredentials just checks existence/password match
-      // It returns the user object if valid to prepare for OTP
       const user = await authService.validateCredentials(email, password);
       
       if (user) {
-        // Send OTP
         const response = await authService.sendOtp(email, 'login');
         if (response.devCode) {
           setDevCode(response.devCode);
@@ -109,10 +106,11 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
         setVerifiedUser(user);
         setStep('otp');
       } else {
-        setError('Invalid email or password.');
+        setError('Invalid email or password. Please check your credentials.');
       }
-    } catch (err) {
-      setError('Connection failed. Please try again.');
+    } catch (err: any) {
+      const message = err?.response?.data?.message || err?.message || 'Connection failed. Please try again.';
+      setError(message);
     } finally {
       setIsLoading(false);
     }
