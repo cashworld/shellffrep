@@ -167,6 +167,7 @@ model User {
   redeemedCodes RedemptionCode[] @relation("Redeemer")
   ownedCodes    RedemptionCode[] @relation("CodeOwner")
   vaultListings VaultListing[]   @relation("CreatorVaultListings")
+  vaultOrders   VaultOrder[]     @relation("ShopVaultOrders")
 
   complianceRequests ComplianceRequest[]
   libraryItems       LibraryItem[]
@@ -696,6 +697,21 @@ model VaultListing {
   updatedAt       DateTime           @updatedAt
 
   @@index([targetCountry])
+  @@index([status])
+}
+
+model VaultOrder {
+  id          String   @id @default(uuid())
+  shopId      String
+  shop        User     @relation("ShopVaultOrders", fields: [shopId], references: [id])
+  listingId   String
+  quantity    Int
+  totalPrice  Decimal  @db.Decimal(10, 2)
+  currency    String   @default("USD")
+  status      String   @default("COMPLETED") // COMPLETED, PENDING, FAILED
+  createdAt   DateTime @default(now())
+
+  @@index([shopId])
   @@index([status])
 }
 

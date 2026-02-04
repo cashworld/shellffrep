@@ -1089,6 +1089,130 @@ export async function registerRoutes(
     res.json(ventures);
   });
 
+  // Manager inject revenue
+  app.post("/api/v1/market/manager/inject", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || !user.availableRoles?.includes("manager")) {
+      return res.status(403).json({ message: "Manager access required" });
+    }
+    
+    try {
+      const { ventureId, grossAmount, currency, source, description } = req.body;
+      if (!ventureId || !grossAmount || !source) {
+        return res.status(400).json({ message: "ventureId, grossAmount, and source are required" });
+      }
+
+      // Validate amount is a positive number
+      const parsedAmount = parseFloat(grossAmount);
+      if (isNaN(parsedAmount) || parsedAmount <= 0) {
+        return res.status(400).json({ message: "grossAmount must be a positive number" });
+      }
+
+      // Verify user is manager of this venture
+      const venture = await prisma.venture.findFirst({
+        where: { id: ventureId, managerId: user.id }
+      });
+      
+      if (!venture) {
+        return res.status(404).json({ message: "Venture not found or you are not the manager" });
+      }
+
+      // Create transaction record
+      const transaction = await prisma.ventureTransaction.create({
+        data: {
+          ventureId,
+          type: "INJECTION",
+          amount: parsedAmount,
+          currency: currency || "USD",
+          grossAmount: parsedAmount,
+          description: description || `Revenue injection from ${source}`,
+          performedBy: user.id
+        }
+      });
+
+      // Update venture accumulated revenue if there's a field for it
+      // For now, just record the transaction
+      
+      res.json({ 
+        success: true, 
+        transaction,
+        message: "Revenue injected successfully" 
+      });
+    } catch (error) {
+      console.error("Manager inject error:", error);
+      res.status(500).json({ message: "Failed to inject revenue" });
+    }
+  });
+
+  // Get venture report
+  app.get("/api/v1/market/ventures/:ventureId/report", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    try {
+      const { ventureId } = req.params;
+      
+      // Verify access (creator, manager, or investor)
+      const venture = await prisma.venture.findFirst({
+        where: { 
+          id: ventureId,
+          OR: [
+            { creatorId: user.id },
+            { managerId: user.id }
+          ]
+        },
+        include: {
+          creator: { select: { id: true, name: true, avatar: true } },
+          manager: { select: { id: true, name: true, avatar: true } },
+          transactions: { orderBy: { timestamp: "desc" }, take: 50 }
+        }
+      });
+      
+      if (!venture) {
+        return res.status(404).json({ message: "Venture not found or access denied" });
+      }
+
+      // Calculate totals
+      const totalInjected = venture.transactions
+        .filter(t => t.type === "INJECTION")
+        .reduce((sum, t) => sum + parseFloat(t.grossAmount?.toString() || "0"), 0);
+      
+      const totalDistributed = venture.transactions
+        .filter(t => t.type === "DISTRIBUTION")
+        .reduce((sum, t) => sum + parseFloat(t.amount.toString()), 0);
+
+      res.json({
+        venture: {
+          id: venture.id,
+          title: venture.title,
+          description: venture.description,
+          coverArt: venture.coverArt,
+          status: venture.status,
+          creator: venture.creator,
+          manager: venture.manager
+        },
+        stats: {
+          totalInjected,
+          totalDistributed,
+          netRevenue: totalInjected - totalDistributed,
+          transactionCount: venture.transactions.length
+        },
+        transactionHistory: venture.transactions.map(t => ({
+          id: t.id,
+          type: t.type,
+          amount: parseFloat(t.amount.toString()),
+          grossAmount: t.grossAmount ? parseFloat(t.grossAmount.toString()) : null,
+          currency: t.currency,
+          description: t.description,
+          timestamp: t.timestamp
+        }))
+      });
+    } catch (error) {
+      console.error("Venture report error:", error);
+      res.status(500).json({ message: "Failed to fetch venture report" });
+    }
+  });
+
   // ===== MARKET ROUTES =====
   app.get("/api/v1/market/items", async (_req, res) => {
     const items = await prisma.marketItem.findMany({ where: { isActive: true } });
@@ -1108,6 +1232,304 @@ export async function registerRoutes(
     res.json([
       { region: "GLOBAL", revenue: 0, currency: "USD", lastAdjusted: new Date().toISOString() }
     ]);
+  });
+
+  // ===== VAULT ROUTES (Shop functionality) =====
+  
+  // Get vault marketplace listings
+  app.get("/api/v1/vault/marketplace", async (req, res) => {
+    try {
+      const { country } = req.query;
+      const whereClause: any = { status: "ACTIVE" };
+      if (country) {
+        whereClause.targetCountry = { in: ["GLOBAL", country as string] };
+      }
+      const listings = await prisma.vaultListing.findMany({
+        where: whereClause,
+        include: {
+          album: { select: { id: true, title: true, coverArt: true, artistName: true, type: true } },
+          creator: { select: { id: true, name: true } }
+        },
+        orderBy: { createdAt: "desc" }
+      });
+      res.json(listings);
+    } catch (error) {
+      console.error("Vault marketplace error:", error);
+      res.status(500).json({ message: "Failed to fetch marketplace" });
+    }
+  });
+
+  // Mint codes to vault (Creator)
+  app.post("/api/v1/vault/mint", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || !user.availableRoles?.includes("creator")) {
+      return res.status(403).json({ message: "Creator access required" });
+    }
+    try {
+      const { albumId, quantity, price, currency, targetCountry } = req.body;
+      if (!albumId || !quantity || !price) {
+        return res.status(400).json({ message: "albumId, quantity, and price are required" });
+      }
+      
+      // Verify album belongs to creator
+      const album = await prisma.album.findFirst({
+        where: { id: albumId, creatorId: user.id, status: "APPROVED" }
+      });
+      if (!album) {
+        return res.status(404).json({ message: "Album not found or not approved" });
+      }
+
+      const batchId = `BATCH-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      
+      // Create the listing
+      const listing = await prisma.vaultListing.create({
+        data: {
+          creatorId: user.id,
+          albumId,
+          batchId,
+          quantity: parseInt(quantity),
+          initialQuantity: parseInt(quantity),
+          price: parseFloat(price),
+          currency: currency || "USD",
+          targetCountry: targetCountry || "GLOBAL",
+          status: "ACTIVE"
+        }
+      });
+
+      // Generate redemption codes
+      const codes = [];
+      for (let i = 0; i < quantity; i++) {
+        const code = `SH-${batchId.substr(-8)}-${i.toString().padStart(4, "0")}`;
+        codes.push({
+          code,
+          albumId,
+          status: "VAULT" as const,
+          listingId: listing.id,
+          batchId,
+          ownerId: user.id
+        });
+      }
+      
+      await prisma.redemptionCode.createMany({ data: codes });
+      
+      res.json({ success: true, listing, codesGenerated: quantity });
+    } catch (error) {
+      console.error("Vault mint error:", error);
+      res.status(500).json({ message: "Failed to mint codes" });
+    }
+  });
+
+  // Recall vault listing (Creator)
+  app.post("/api/v1/vault/recall/:listingId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    try {
+      const { listingId } = req.params;
+      const listing = await prisma.vaultListing.findFirst({
+        where: { id: listingId, creatorId: user.id, status: "ACTIVE" }
+      });
+      
+      if (!listing) {
+        return res.status(404).json({ message: "Listing not found or already recalled" });
+      }
+
+      // Update listing status
+      await prisma.vaultListing.update({
+        where: { id: listingId },
+        data: { status: "RECALLED" }
+      });
+
+      // Update unsold codes back to GENERATED
+      await prisma.redemptionCode.updateMany({
+        where: { listingId, status: "VAULT" },
+        data: { status: "GENERATED", listingId: null }
+      });
+
+      res.json({ success: true, message: "Listing recalled" });
+    } catch (error) {
+      console.error("Vault recall error:", error);
+      res.status(500).json({ message: "Failed to recall listing" });
+    }
+  });
+
+  // Purchase from vault (Shop) - Atomic transaction
+  app.post("/api/v1/vault/purchase", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || !user.availableRoles?.includes("shop")) {
+      return res.status(403).json({ message: "Shop access required" });
+    }
+    
+    try {
+      const { listingId, quantity } = req.body;
+      if (!listingId || !quantity || quantity <= 0) {
+        return res.status(400).json({ message: "listingId and valid quantity are required" });
+      }
+
+      // Atomic transaction for purchase
+      const result = await prisma.$transaction(async (tx) => {
+        const listing = await tx.vaultListing.findFirst({
+          where: { id: listingId, status: "ACTIVE" }
+        });
+        
+        if (!listing) {
+          throw new Error("Listing not found or not active");
+        }
+        
+        if (listing.quantity < quantity) {
+          throw new Error("Not enough codes available");
+        }
+
+        const totalPrice = parseFloat(listing.price.toString()) * quantity;
+        
+        // Check shop balance
+        const wallet = await tx.wallet.findUnique({ where: { userId: user.id } });
+        const balance = wallet ? parseFloat(wallet.fiatBalance.toString()) : 0;
+        
+        if (balance < totalPrice) {
+          throw new Error("Insufficient balance");
+        }
+
+        // Deduct from shop wallet
+        if (wallet) {
+          await tx.wallet.update({
+            where: { id: wallet.id },
+            data: { fiatBalance: { decrement: totalPrice } }
+          });
+        }
+
+        // Find and transfer codes atomically
+        const codes = await tx.redemptionCode.findMany({
+          where: { listingId, status: "VAULT" },
+          take: quantity,
+          orderBy: { createdAt: "asc" }
+        });
+        
+        if (codes.length < quantity) {
+          throw new Error("Not enough vault codes available");
+        }
+
+        const codeIds = codes.map(c => c.id);
+        await tx.redemptionCode.updateMany({
+          where: { id: { in: codeIds }, status: "VAULT" },
+          data: { ownerId: user.id, status: "SHOP_OWNED" }
+        });
+
+        // Update listing quantity
+        await tx.vaultListing.update({
+          where: { id: listingId },
+          data: { quantity: { decrement: quantity } }
+        });
+
+        // Create order record
+        const order = await tx.vaultOrder.create({
+          data: {
+            shopId: user.id,
+            listingId,
+            quantity,
+            totalPrice,
+            currency: listing.currency,
+            status: "COMPLETED"
+          }
+        });
+
+        return { order, codesTransferred: quantity };
+      });
+
+      res.json({ success: true, ...result });
+    } catch (error: any) {
+      console.error("Vault purchase error:", error);
+      res.status(400).json({ message: error.message || "Failed to purchase codes" });
+    }
+  });
+
+  // Get shop inventory (purchased codes)
+  app.get("/api/v1/vault/inventory", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    try {
+      // Get codes owned by shop (only SHOP_OWNED status)
+      const codes = await prisma.redemptionCode.findMany({
+        where: { ownerId: user.id, status: "SHOP_OWNED" },
+        include: {
+          album: { select: { id: true, title: true, coverArt: true, artistName: true, type: true } }
+        }
+      });
+
+      // Group by album/batch
+      const inventory: Record<string, any> = {};
+      for (const code of codes) {
+        const key = code.batchId || code.albumId;
+        if (!inventory[key]) {
+          inventory[key] = {
+            batchId: code.batchId,
+            album: code.album,
+            codes: [],
+            quantity: 0
+          };
+        }
+        inventory[key].codes.push(code);
+        inventory[key].quantity++;
+      }
+
+      res.json(Object.values(inventory));
+    } catch (error) {
+      console.error("Vault inventory error:", error);
+      res.status(500).json({ message: "Failed to fetch inventory" });
+    }
+  });
+
+  // Get shop orders
+  app.get("/api/v1/vault/orders", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    try {
+      const orders = await prisma.vaultOrder.findMany({
+        where: { shopId: user.id },
+        orderBy: { createdAt: "desc" }
+      });
+      res.json(orders);
+    } catch (error) {
+      console.error("Vault orders error:", error);
+      res.status(500).json({ message: "Failed to fetch orders" });
+    }
+  });
+
+  // Get vault config (Admin)
+  app.get("/api/v1/vault/config", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Admin access required" });
+    
+    try {
+      const configs = await prisma.vaultConfig.findMany();
+      res.json(configs);
+    } catch (error) {
+      console.error("Vault config error:", error);
+      res.status(500).json({ message: "Failed to fetch config" });
+    }
+  });
+
+  // Update vault config (Admin)
+  app.put("/api/v1/vault/config", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Admin access required" });
+    
+    try {
+      const { country, isEnabled, commissionPercent, minPrice, maxPrice } = req.body;
+      if (!country) return res.status(400).json({ message: "Country is required" });
+      
+      const config = await prisma.vaultConfig.upsert({
+        where: { country },
+        update: { isEnabled, commissionPercent, minPrice, maxPrice },
+        create: { country, isEnabled, commissionPercent, minPrice, maxPrice }
+      });
+      res.json(config);
+    } catch (error) {
+      console.error("Vault config update error:", error);
+      res.status(500).json({ message: "Failed to update config" });
+    }
   });
 
   // ===== UPLOAD ROUTES (Stubs for now) =====
