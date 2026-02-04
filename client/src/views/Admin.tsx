@@ -114,19 +114,19 @@ export const Admin: React.FC = () => {
                 adminService.getPaymentProviders()
             ]);
 
-            setSystemConfig(config);
-            if (config.featureFlags) setFeatureFlags({ ...DEFAULT_FLAGS, ...config.featureFlags });
+            setSystemConfig(config || {});
+            if (config?.featureFlags) setFeatureFlags({ ...DEFAULT_FLAGS, ...config.featureFlags });
             setHealth(sysHealth);
-            setDeployments(sysDeps);
-            setUsers(sysUsers);
-            setRevenuePools(pools);
+            setDeployments(Array.isArray(sysDeps) ? sysDeps : []);
+            setUsers(Array.isArray(sysUsers) ? sysUsers : []);
+            setRevenuePools(Array.isArray(pools) ? pools : []);
             
-            // Set new data
-            setStorefrontData(storefront);
-            setPendingAlbums(pAlbums);
-            setPendingAds(pAds);
-            setCodeStats(cStats);
-            setPaymentProviders(payProvs);
+            // Set new data with array safety
+            setStorefrontData(storefront || { hero: [], segments: [] });
+            setPendingAlbums(Array.isArray(pAlbums) ? pAlbums : []);
+            setPendingAds(Array.isArray(pAds) ? pAds : []);
+            setCodeStats(cStats || null);
+            setPaymentProviders(Array.isArray(payProvs) ? payProvs : []);
 
             if (manual) showNotification('success', 'Data refreshed successfully.');
         } catch (e) {

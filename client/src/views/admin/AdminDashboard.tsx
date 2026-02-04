@@ -24,7 +24,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ metrics, histori
         setIsLoadingAds(true);
         try {
             const res = await apiClient.get<Campaign[]>('/admin/ads/pending');
-            setPendingAds(res);
+            setPendingAds(Array.isArray(res) ? res : []);
         } catch (e) {
             setPendingAds([]);
         } finally {

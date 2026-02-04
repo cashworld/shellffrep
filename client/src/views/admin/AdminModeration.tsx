@@ -17,7 +17,11 @@ interface AdminModerationProps {
     onNotify: (type: 'success' | 'error', msg: string) => void;
 }
 
-export const AdminModeration: React.FC<AdminModerationProps> = ({ pendingAlbums, pendingAds, featureFlags, onRefresh, onNotify }) => {
+export const AdminModeration: React.FC<AdminModerationProps> = ({ pendingAlbums = [], pendingAds = [], featureFlags, onRefresh, onNotify }) => {
+    // Ensure arrays even if props are undefined
+    const safeAlbums = Array.isArray(pendingAlbums) ? pendingAlbums : [];
+    const safeAds = Array.isArray(pendingAds) ? pendingAds : [];
+    
     const [contentSearchQuery, setContentSearchQuery] = useState('');
     const [contentSearchResults, setContentSearchResults] = useState<Album[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -158,7 +162,7 @@ export const AdminModeration: React.FC<AdminModerationProps> = ({ pendingAlbums,
                 <div>
                     <h3 className="text-xl font-bold text-white mb-4 flex items-center gap-2"><Megaphone size={20}/> Ad Review Queue</h3>
                     <div className="space-y-4">
-                        {pendingAds.length > 0 ? pendingAds.map(ad => (
+                        {safeAds.length > 0 ? safeAds.map(ad => (
                             <div key={ad.id} className="bg-shellff-surface p-4 rounded-xl border border-shellff-gray flex gap-4 items-center">
                                 <div className="h-16 w-16 bg-shellff-dark rounded flex items-center justify-center border border-shellff-gray">
                                     <Megaphone size={24} className="text-shellff-neutral"/>
@@ -183,7 +187,7 @@ export const AdminModeration: React.FC<AdminModerationProps> = ({ pendingAlbums,
             <div>
                 <h3 className="text-xl font-bold text-white mb-4 flex items-center gap-2"><Music size={20}/> Album Queue</h3>
                 <div className="space-y-4">
-                    {pendingAlbums.length > 0 ? pendingAlbums.map(album => (
+                    {safeAlbums.length > 0 ? safeAlbums.map(album => (
                         <div key={album.id} className="bg-shellff-surface p-4 rounded-xl border border-shellff-gray flex gap-4">
                             <img src={album.coverArt} className="w-24 h-24 rounded object-cover bg-shellff-dark" />
                             <div className="flex-1">
