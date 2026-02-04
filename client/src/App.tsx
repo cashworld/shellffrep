@@ -30,6 +30,8 @@ import { walletService } from './services/walletService';
 import { ComposerModal } from './components/ComposerModal';
 import { uiService } from './services/uiService';
 import { CreatorOnboardingModal } from './components/CreatorOnboardingModal';
+import { PWAUpdatePrompt } from './components/PWAUpdatePrompt';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 // Lazy Loaded Views
 const Dashboard = lazy(() => import('./views/Dashboard').then(m => ({ default: m.Dashboard })));
@@ -1157,6 +1159,8 @@ const App: React.FC = () => {
                   </div>
               </div>
           </Modal>
+          <PWAUpdatePrompt />
+          <OfflineIndicator />
       </Layout>
   );
 };

@@ -3,6 +3,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { pwaService } from './services/pwaService';
+
+pwaService.init();
 
 const rootElement = document.getElementById('root');
 
