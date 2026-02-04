@@ -303,7 +303,80 @@ async function seedContent() {
     });
   }
 
-  console.log("✅ Created 4 segments with content items");
+  console.log("✅ Created 4 DASHBOARD segments");
+
+  // ===== DISCOVER SEGMENTS =====
+  // New Releases segment (DISCOVER)
+  const newReleasesSegment = await prisma.segment.create({
+    data: {
+      title: "New Releases",
+      placement: "DISCOVER",
+      type: "MUSIC",
+      layout: "carousel",
+      order: 0,
+      isActive: true,
+    },
+  });
+  // Add albums and singles in reverse order (newest first)
+  const allMusicIds = [...albumIds, ...singleAlbumIds].slice(0, 6);
+  for (let i = 0; i < allMusicIds.length; i++) {
+    await prisma.segmentItem.create({
+      data: { segmentId: newReleasesSegment.id, albumId: allMusicIds[i], order: i },
+    });
+  }
+
+  // Top Charts segment (DISCOVER)
+  const topChartsSegment = await prisma.segment.create({
+    data: {
+      title: "Top Charts",
+      placement: "DISCOVER",
+      type: "MUSIC",
+      layout: "carousel",
+      order: 1,
+      isActive: true,
+    },
+  });
+  for (let i = 0; i < singleAlbumIds.length; i++) {
+    await prisma.segmentItem.create({
+      data: { segmentId: topChartsSegment.id, albumId: singleAlbumIds[i], order: i },
+    });
+  }
+
+  // Staff Picks Audiobooks segment (DISCOVER)
+  const staffPicksSegment = await prisma.segment.create({
+    data: {
+      title: "Staff Picks - Audiobooks",
+      placement: "DISCOVER",
+      type: "AUDIOBOOK",
+      layout: "carousel",
+      order: 2,
+      isActive: true,
+    },
+  });
+  for (let i = 0; i < audiobookIds.length; i++) {
+    await prisma.segmentItem.create({
+      data: { segmentId: staffPicksSegment.id, albumId: audiobookIds[i], order: i },
+    });
+  }
+
+  // Cinema Corner segment (DISCOVER)
+  const cinemaSegment = await prisma.segment.create({
+    data: {
+      title: "Cinema Corner",
+      placement: "DISCOVER",
+      type: "MOVIE",
+      layout: "carousel",
+      order: 3,
+      isActive: true,
+    },
+  });
+  for (let i = 0; i < movieIds.length; i++) {
+    await prisma.segmentItem.create({
+      data: { segmentId: cinemaSegment.id, albumId: movieIds[i], order: i },
+    });
+  }
+
+  console.log("✅ Created 4 DISCOVER segments");
   console.log("🎉 Content seed complete!");
 }
 

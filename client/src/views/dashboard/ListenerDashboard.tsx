@@ -1,16 +1,12 @@
 
-
-
 import React, { useEffect, useState } from 'react';
-import { User, Track, Album, Artist, TaxonomyNode } from '../../types';
+import { User, Track, Album, Artist, StorefrontSegment } from '../../types';
 import { AtmosphereContainer } from '../../components/dashboard/AtmosphereContainer';
 import { GreetingHeader } from '../../components/dashboard/GreetingHeader';
 import { ResumeRail } from '../../components/dashboard/ResumeRail';
 import { ContentRail } from '../../components/dashboard/ContentRail';
-import { feedService } from '../../services/feedService';
 import { libraryService } from '../../services/libraryService';
 import { catalogService } from '../../services/catalogService';
-import { MOCK_ALBUMS, MOCK_ARTISTS, MOCK_TRACKS } from '../../constants';
 import { Zap, Ticket } from 'lucide-react';
 import { eventService } from '../../services/eventService';
 
@@ -27,65 +23,52 @@ interface ListenerDashboardProps {
 export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({ 
     user, onPlay, onViewAlbum, onViewArtist, onNavigate, currentTrack, isPlaying 
 }) => {
-    // State
     const [history, setHistory] = useState<Track[]>([]);
-    const [newReleases, setNewReleases] = useState<Album[]>([]);
-    const [yourWorlds, setYourWorlds] = useState<TaxonomyNode[]>([]);
-    const [recommended, setRecommended] = useState<any[]>([]);
+    const [segments, setSegments] = useState<StorefrontSegment[]>([]);
     const [liveEvents, setLiveEvents] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
     
     useEffect(() => {
         const loadDashboard = async () => {
-            // 1. History (for Resume)
-            const hist = await libraryService.getHistory(user.id);
-            setHistory(hist);
+            try {
+                // 1. History (for Resume)
+                const hist = await libraryService.getHistory(user.id);
+                setHistory(hist);
 
-            // 2. Following (New Releases)
-            const followedIds = feedService.getFollowedIds();
-            if (followedIds.length > 0) {
-                // In real app, filter /catalog/releases by creatorId IN followedIds
-                // Mock: Filter mock albums
-                const followingReleases = MOCK_ALBUMS.filter(a => followedIds.includes(a.artistId) || followedIds.includes(a.creatorId || ''));
-                setNewReleases(followingReleases.length > 0 ? followingReleases : MOCK_ALBUMS.slice(0, 4));
-            } else {
-                setNewReleases(MOCK_ALBUMS.slice(0, 4)); // Fallback
+                // 2. Fetch storefront segments from API
+                const storefront = await catalogService.getStorefront('DASHBOARD');
+                setSegments(storefront.segments || []);
+
+                // 3. Live Events
+                const events = await eventService.getEvents();
+                setLiveEvents(events.filter(e => e.status === 'LIVE' || e.status === 'SCHEDULED').slice(0, 4));
+            } catch (err) {
+                console.error('Failed to load dashboard:', err);
+            } finally {
+                setLoading(false);
             }
-
-            // 3. Your Worlds (Inferred Genres)
-            if (hist.length > 0) {
-                // Simple frequency map
-                const genreCounts: Record<string, number> = {};
-                hist.forEach(t => {
-                    if (t.genre) genreCounts[t.genre] = (genreCounts[t.genre] || 0) + 1;
-                });
-                const topGenres = Object.entries(genreCounts)
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 3)
-                    .map(([g]) => g);
-                
-                // Fetch taxonomy nodes
-                const allGenres = await catalogService.getGenres();
-                const matchedNodes = allGenres.filter(n => topGenres.includes(n.label));
-                setYourWorlds(matchedNodes);
-            } else {
-                 // Fallback defaults
-                 const all = await catalogService.getGenres();
-                 setYourWorlds(all.filter(n => n.isFeatured).slice(0, 3));
-            }
-
-            // 4. Recommendations
-            const storefront = await catalogService.getStorefront('DASHBOARD');
-            const aiSegment = storefront.segments.find(s => s.isAiCurated);
-            if (aiSegment) setRecommended(aiSegment.items);
-            else setRecommended(MOCK_TRACKS.slice(0, 6)); // Fallback
-
-            // 5. Live Events
-            const events = await eventService.getEvents();
-            setLiveEvents(events.filter(e => e.status === 'LIVE' || e.status === 'SCHEDULED').slice(0, 4));
         };
 
         loadDashboard();
     }, [user.id]);
+
+    const getItemsFromSegment = (segment: StorefrontSegment) => {
+        return segment.items?.map(item => item.album || item.track).filter(Boolean) || [];
+    };
+
+    if (loading) {
+        return (
+            <AtmosphereContainer enabled={user.contentPreferences?.atmosphere ?? true}>
+                <div className="flex-1 flex flex-col items-center justify-center p-20 animate-pulse min-h-[60vh]">
+                    <div className="relative w-16 h-16 mb-4">
+                        <div className="absolute inset-0 border-4 border-shellff-purple/20 rounded-full"></div>
+                        <div className="absolute inset-0 border-4 border-shellff-purple rounded-full border-t-transparent animate-spin"></div>
+                    </div>
+                    <p className="text-shellff-neutral font-medium">Loading your dashboard...</p>
+                </div>
+            </AtmosphereContainer>
+        );
+    }
 
     return (
         <AtmosphereContainer enabled={user.contentPreferences?.atmosphere ?? true}>
@@ -101,7 +84,7 @@ export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({
                     isPlaying={!!isPlaying} 
                 />
 
-                {/* 6. Live & Upcoming (Urgency) */}
+                {/* Live & Upcoming Events */}
                 {liveEvents.length > 0 && (
                     <section className="mb-10">
                         <div className="flex items-center gap-2 mb-4 px-1">
@@ -121,7 +104,7 @@ export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({
                                     </div>
                                     <div className="min-w-0">
                                         <p className="font-bold text-sm text-white truncate group-hover:text-shellff-teal transition-colors">{evt.title}</p>
-                                        <p className="text-xs text-shellff-neutral">{evt.artist.name}</p>
+                                        <p className="text-xs text-shellff-neutral">{evt.artist?.name}</p>
                                     </div>
                                 </div>
                             ))}
@@ -129,32 +112,27 @@ export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({
                     </section>
                 )}
 
-                {/* 3. From Creators You Follow */}
-                <ContentRail 
-                    title="From Your Creators" 
-                    items={newReleases} 
-                    type="ALBUM" 
-                    onAction={onViewAlbum}
-                    onViewAll={() => onNavigate('feed', { type: 'following' })} 
-                />
-
-                {/* 4. Your Worlds */}
-                <ContentRail 
-                    title="Your Worlds" 
-                    items={yourWorlds} 
-                    type="WORLD" 
-                    onAction={(node) => onNavigate('discover-search', { query: node.label })} 
-                />
-
-                {/* 5. Recommended */}
-                <ContentRail 
-                    title="Recommended for You" 
-                    items={recommended} 
-                    type={recommended[0]?.type === 'ALBUM' ? 'ALBUM' : 'TRACK'} 
-                    onAction={(item) => item.type === 'ALBUM' || item.type === 'MOVIE' ? onViewAlbum(item) : onPlay(item, recommended)}
-                    currentTrackId={currentTrack?.id}
-                    isPlaying={!!isPlaying}
-                />
+                {/* Dynamic Storefront Segments from API */}
+                {segments.map((segment) => {
+                    const items = getItemsFromSegment(segment);
+                    if (items.length === 0) return null;
+                    
+                    const segmentType = segment.type === 'MUSIC' ? 'ALBUM' : 
+                                       segment.type === 'AUDIOBOOK' ? 'ALBUM' : 
+                                       segment.type === 'MOVIE' ? 'ALBUM' : 'ALBUM';
+                    
+                    return (
+                        <ContentRail 
+                            key={segment.id}
+                            title={segment.title} 
+                            items={items} 
+                            type={segmentType}
+                            onAction={(item) => onViewAlbum(item)}
+                            currentTrackId={currentTrack?.id}
+                            isPlaying={!!isPlaying}
+                        />
+                    );
+                })}
 
                 {/* 7. Collections Teaser */}
                 <section className="mt-12 pt-8 border-t border-white/5">
