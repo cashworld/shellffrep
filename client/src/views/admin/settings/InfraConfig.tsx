@@ -1,9 +1,9 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Card } from '../../../components/Card';
 import { Button } from '../../../components/Button';
 import { Input } from '../../../components/Input';
-import { Mail, CreditCard, Briefcase, Globe } from 'lucide-react';
+import { Mail, CreditCard, Database, CheckCircle, AlertCircle } from 'lucide-react';
 import { EmailConfig, PaymentProvider } from '../../../types';
 
 interface InfraConfigProps {
@@ -14,14 +14,72 @@ interface InfraConfigProps {
     payProvs: PaymentProvider[];
     setPayProvs: (providers: PaymentProvider[]) => void;
     onSavePayments: () => void;
+    
+    onNotify?: (type: 'success' | 'error', msg: string) => void;
 }
 
 export const InfraConfig: React.FC<InfraConfigProps> = ({ 
     email, setEmail, onSaveEmail,
-    payProvs, setPayProvs, onSavePayments 
+    payProvs, setPayProvs, onSavePayments,
+    onNotify 
 }) => {
+    const [seeding, setSeeding] = useState(false);
+    const [seedResult, setSeedResult] = useState<{ success: boolean; message: string } | null>(null);
+
+    const handleSeedData = async () => {
+        setSeeding(true);
+        setSeedResult(null);
+        try {
+            const res = await fetch('/api/v1/admin/seed', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const data = await res.json();
+            if (data.success) {
+                setSeedResult({ success: true, message: data.message || 'Demo data seeded successfully!' });
+                onNotify?.('success', 'Demo data seeded successfully!');
+            } else {
+                setSeedResult({ success: false, message: data.message || 'Seed failed' });
+                onNotify?.('error', data.message || 'Failed to seed data');
+            }
+        } catch (err: any) {
+            setSeedResult({ success: false, message: err.message || 'Network error' });
+            onNotify?.('error', 'Failed to seed data');
+        } finally {
+            setSeeding(false);
+        }
+    };
+
     return (
         <>
+            {/* Seed Demo Data */}
+            <Card className="p-6">
+                <div className="flex justify-between items-center mb-4">
+                    <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                        <Database size={20} className="text-shellff-teal"/> Seed Demo Data
+                    </h3>
+                    <Button 
+                        size="sm" 
+                        onClick={handleSeedData} 
+                        disabled={seeding}
+                        data-testid="button-seed-demo-data"
+                    >
+                        {seeding ? 'Seeding...' : 'Seed Now'}
+                    </Button>
+                </div>
+                <p className="text-shellff-neutral text-sm mb-4">
+                    Populate demo users (alice, admin, creator, etc.), system config, and sample content. 
+                    Safe to run multiple times - existing data won't be duplicated.
+                </p>
+                {seedResult && (
+                    <div className={`flex items-center gap-2 p-3 rounded-lg ${seedResult.success ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                        {seedResult.success ? <CheckCircle size={18} /> : <AlertCircle size={18} />}
+                        <span className="text-sm">{seedResult.message}</span>
+                    </div>
+                )}
+            </Card>
+
             {/* Email Service */}
             <Card className="p-6">
                  <div className="flex justify-between items-center mb-4">

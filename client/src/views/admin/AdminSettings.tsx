@@ -160,6 +160,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = (props) => {
                 <InfraConfig 
                     email={email} setEmail={setEmail} onSaveEmail={saveEmail}
                     payProvs={payProvs} setPayProvs={setPayProvs} onSavePayments={savePaymentProviders}
+                    onNotify={props.onNotify}
                 />
             )}
         </div>
