@@ -188,13 +188,13 @@ export const AdminStorefront: React.FC<AdminStorefrontProps> = ({ heroSlides, se
             if (segmentId) {
                 await adminService.updateSegment(segmentId, editingSegment);
             } else {
-                const newSegment = await adminService.createSegment(editingSegment.title!, activeSegments.length, viewPlacement);
+                const newSegment = await adminService.createSegment(editingSegment.title!, activeSegments.length, viewPlacement) as { id: string };
                 segmentId = newSegment.id;
             }
             
             // Always sync items (even empty array to clear items)
             if (segmentId) {
-                const itemsToSync = (editingSegment.items || []).map(item => ({
+                const itemsToSync = (editingSegment.items || []).map((item: any) => ({
                     trackId: item.trackId || (item.type === 'MUSIC' && !item.tracks ? item.id : null),
                     albumId: item.albumId || (item.type !== 'MUSIC' || item.tracks ? item.id : null),
                     type: item.type
@@ -335,6 +335,83 @@ export const AdminStorefront: React.FC<AdminStorefrontProps> = ({ heroSlides, se
                     )}
                 </div>
             </section>
+
+            {/* Hero Slide Modal */}
+            <Modal isOpen={showSlideModal} onClose={() => setShowSlideModal(false)} title={editingSlide.id ? "Edit Hero Slide" : "Add Hero Slide"}>
+                <div className="space-y-6">
+                    <Input 
+                        label="Slide Title *" 
+                        value={editingSlide.title || ''} 
+                        onChange={e => setEditingSlide({...editingSlide, title: e.target.value})} 
+                        placeholder="e.g. New Album Release"
+                        data-testid="input-slide-title"
+                    />
+                    <Input 
+                        label="Subtitle" 
+                        value={editingSlide.subtitle || ''} 
+                        onChange={e => setEditingSlide({...editingSlide, subtitle: e.target.value})} 
+                        placeholder="Optional subtitle"
+                        data-testid="input-slide-subtitle"
+                    />
+                    <div>
+                        <label className="block text-xs font-medium text-shellff-neutral mb-2 ml-1">Description</label>
+                        <textarea 
+                            className="w-full bg-shellff-dark border border-shellff-gray rounded-xl px-4 py-3 text-white outline-none focus:border-shellff-purple min-h-[80px]"
+                            value={editingSlide.description || ''}
+                            onChange={e => setEditingSlide({...editingSlide, description: e.target.value})}
+                            placeholder="Optional description"
+                            data-testid="input-slide-description"
+                        />
+                    </div>
+                    <UploadField 
+                        label="Hero Image" 
+                        accept="image/*" 
+                        onChange={handleImageUpload} 
+                        preview={editingSlide.image}
+                        helperText="Recommended: 1920x1080 or 16:9 aspect ratio (optional - uses placeholder if not provided)"
+                        data-testid="upload-slide-image"
+                    />
+                    <div className="grid grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-xs font-medium text-shellff-neutral mb-2 ml-1">Slide Type</label>
+                            <select 
+                                className="w-full bg-shellff-dark border border-shellff-gray rounded-xl px-4 py-3 text-white outline-none"
+                                value={editingSlide.type || 'album'}
+                                onChange={e => setEditingSlide({...editingSlide, type: e.target.value as any})}
+                                data-testid="select-slide-type"
+                            >
+                                <option value="album">Album Promo</option>
+                                <option value="artist">Artist Feature</option>
+                                <option value="event">Event/Campaign</option>
+                                <option value="custom">Custom</option>
+                            </select>
+                        </div>
+                        <Input 
+                            label="Badge Text" 
+                            value={editingSlide.badge || ''} 
+                            onChange={e => setEditingSlide({...editingSlide, badge: e.target.value})} 
+                            placeholder="e.g. NEW"
+                            data-testid="input-slide-badge"
+                        />
+                    </div>
+                    <RegionMultiselect 
+                        selectedCodes={editingSlide.targetRegions || []} 
+                        onChange={codes => setEditingSlide({...editingSlide, targetRegions: codes})} 
+                    />
+                    {!editingSlide.title?.trim() && (
+                        <p className="text-xs text-amber-400">Title is required to save</p>
+                    )}
+                    <div className="flex gap-4 pt-4">
+                        <Button variant="ghost" onClick={() => setShowSlideModal(false)} className="flex-1" data-testid="button-cancel-slide">Cancel</Button>
+                        <Button 
+                            onClick={handleSaveSlide} 
+                            className="flex-1" 
+                            data-testid="button-save-slide"
+                            disabled={!editingSlide.title?.trim()}
+                        >Save Slide</Button>
+                    </div>
+                </div>
+            </Modal>
 
             {/* Segment Configuration Modal */}
             <Modal isOpen={showSegmentModal} onClose={() => setShowSegmentModal(false)} title="Configure Segment">

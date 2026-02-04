@@ -1616,14 +1616,14 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
     const { type, title, subtitle, description, image, badge, primaryCta, secondaryCta, stats, order, isActive, targetRegions } = req.body;
-    if (!title || !image) return res.status(400).json({ message: "Title and image are required" });
+    if (!title) return res.status(400).json({ message: "Title is required" });
     const slide = await prisma.heroSlide.create({
       data: {
         type: type || "album",
         title,
         subtitle: subtitle || "",
         description,
-        image,
+        image: image || "https://via.placeholder.com/1920x1080?text=Hero+Slide",
         badge,
         primaryCta,
         secondaryCta,
