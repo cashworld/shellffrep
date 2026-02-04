@@ -61,11 +61,11 @@ export const Signup: React.FC<SignupProps> = ({ onSignup, onNavigateLogin }) => 
 
     setIsLoading(true);
     try {
-        await authService.sendOtp(formData.email, 'signup');
+        const code = await authService.sendOtp(formData.email);
+        alert(`[DEMO] Your verification code is: ${code}`);
         setStep('verify');
-    } catch (err: any) {
-        const message = err?.response?.data?.message || err?.message || "Registration failed. Please try again.";
-        setError(message);
+    } catch (err) {
+        setError("Registration failed. Please try again.");
     } finally {
         setIsLoading(false);
     }
