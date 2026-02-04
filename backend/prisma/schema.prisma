@@ -1,1 +1,1207 @@
-ÿταΘ¬Κ‹«>Έ¬™«…ι
+// backend/prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Enums ---
+
+enum Role {
+  LISTENER
+  CREATOR
+  ADMIN
+  SHOP
+  MANAGER
+}
+
+enum AlbumStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  PURCHASE
+  MARKET_PURCHASE
+  VENTURE_BACKING
+  VENTURE_DIVIDEND
+  ROYALTY
+  MINING
+  FEE
+  REFUND
+  POOL_UNLOCK
+  AD_SPEND
+  BUYBACK_BURN
+  PLATFORM_CREDIT
+  PLATFORM_DEBIT
+  PUBLISHING_FEE
+  BARCODE_FEE
+  DISTRIBUTION
+  SHC_CLAIM
+  VAULT_PURCHASE
+  VAULT_COMMISSION
+  VAULT_REFUND
+  SWEEP
+  SHIELD_PURCHASE
+  DAY_PASS_PURCHASE
+  TIP_SENT
+  TIP_RECEIVED
+  EXTERNAL_INJECTION
+  LEGACY_SWEEP
+}
+
+enum CodeStatus {
+  GENERATED
+  VAULT
+  SHOP_OWNED
+  RECALLED
+  REDEEMED
+  ACTIVE
+}
+
+enum VaultListingStatus {
+  ACTIVE
+  SOLD_OUT
+  FROZEN
+  RECALLED
+}
+
+enum VentureStatus {
+  PROPOSED
+  FUNDING
+  ACTIVE
+  PUBLISHED
+  SETTLED
+  CANCELLED
+}
+
+enum VentureScope {
+  PROJECT
+  CREATOR
+}
+
+// --- User & Auth ---
+
+model User {
+  id               String  @id @default(uuid())
+  email            String  @unique
+  virtualShc       Decimal @default(0.0)
+  shcStatus        String  @default("VIRTUAL") // 'VIRTUAL' | 'HYBRID' | 'ONCHAIN'
+  password         String
+  name             String
+  handle           String? @unique
+  ghostIdentities  GhostIdentity[]
+  avatar           String?
+  bio              String?
+  country          String?
+  homeCountry      String?
+  preferredEconomy String?
+
+  // Hierarchy & Roles
+  role           String   @default("listener")
+  availableRoles String[] @default(["listener"])
+  sci            String?  @unique 
+
+  trustScore   Float   @default(50.0)
+  deviceAnchor String?
+  fingerprints Json?
+  isBanned     Boolean @default(false)
+  banReason    String?
+
+  hashedRefreshToken String?
+  isActive           Boolean @default(true)
+  isEmailVerified    Boolean @default(false)
+  kycStatus          String  @default("unverified")
+
+  contentPreferences Json?
+  privacySettings    Json?
+  patronage          Json?
+  ticketWallet       Json?
+  inventory          Json?
+
+  wallet            Wallet?
+  advertiserProfile AdvertiserProfile?
+  shopProfile       ShopProfile?
+
+  sessions          Session[]
+  albums            Album[]            @relation("CreatorAlbums")
+  
+  // Venture Relations
+  venturesCreated   Venture[]          @relation("CreatorVentures")
+  venturesManaged   Venture[]          @relation("VentureManager")
+  projectKeys       ProjectKey[]
+
+  // Patronage Relations
+  patronageListings      PatronageListing[]          @relation("CreatorListings")
+  patronageSubscriptions UserPatronageSubscription[]
+  walletSubscriptions    WalletSubscription[]
+  
+  playlists         Playlist[]
+  streamLogs        StreamLog[]
+  likes             Like[]
+  listeningHistory  ListeningHistory[]
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
+  reportsFiled      Report[]           @relation("Reporter")
+  vouchersUsed      Voucher[]
+  kycDocuments      KycDocument[]
+  
+  // Social & Feed Relations
+  posts             Post[]             @relation("UserPosts")
+  followedBy        Follow[]           @relation("following")
+  following         Follow[]           @relation("follower")
+  reactions         Reaction[]
+  
+  // Cortex Intelligence
+  cortexHistory     CortexInteraction[]
+
+  redeemedCodes RedemptionCode[] @relation("Redeemer")
+  ownedCodes    RedemptionCode[] @relation("CodeOwner")
+  vaultListings VaultListing[]   @relation("CreatorVaultListings")
+
+  complianceRequests ComplianceRequest[]
+  libraryItems       LibraryItem[]
+  comments           Comment[]
+  payoutMethods      PayoutMethod[]
+
+  createdAt DateTime  @default(now())
+  joinedAt  DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  lastLogin DateTime?
+}
+
+model Follow {
+  followerId  String
+  follower    User     @relation("follower", fields: [followerId], references: [id])
+  followingId String
+  following   User     @relation("following", fields: [followingId], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@id([followerId, followingId])
+}
+
+// --- Shellff X (Micro-blogging, Threading & ReFeed) ---
+
+model Post {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation("UserPosts", fields: [userId], references: [id], onDelete: Cascade)
+  ghostIdentityId String?
+  ghostIdentity   GhostIdentity? @relation(fields: [ghostIdentityId], references: [id])
+  
+  // Type: 'POST', 'REPOST', 'QUOTE', 'REPLY', 'RELEASE', 'PROMOTED'
+  type        String   
+  content     String?
+  
+  // Media Attachment
+  mediaId     String?  
+  mediaType   String?  // 'TRACK', 'ALBUM'
+  
+  // Additional Meta (Gating, Promotion, Rich Text)
+  metadata    Json?    
+
+  // Threading
+  referenceId String?  
+  reference   Post?    @relation("RefPosts", fields: [referenceId], references: [id])
+  citedBy     Post[]   @relation("RefPosts")
+  
+  // Analytics
+  views       Int      @default(0)
+  likes       Int      @default(0)
+  reposts     Int      @default(0)
+  comments    Int      @default(0)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([referenceId])
+  @@index([type])
+}
+
+// --- Cortex Intelligence ---
+
+model CortexInteraction {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prompt    String
+  response  String   @db.Text
+  context   String?  // 'feed', 'playlist', 'search'
+  modelUsed String?  // 'llama', 'mistral'
+  timestamp DateTime @default(now())
+  
+  @@index([userId])
+}
+
+// --- Creative Ventures ---
+
+model Venture {
+  id          String  @id @default(uuid())
+  creatorId   String
+  creator     User    @relation("CreatorVentures", fields: [creatorId], references: [id])
+  
+  title       String
+  description String?
+  type        String  @default("ALBUM")
+  coverArt    String
+  presentationMedia Json?
+  
+  scope          VentureScope @default(PROJECT)
+  
+  beneficiaryId  String?
+  supervisorId   String?
+  walletId       String?      @unique
+  wallet         Wallet?      @relation("VentureWallet", fields: [walletId], references: [id])
+  incomeConfig   Json?
+
+  managerId      String?
+  manager        User?        @relation("VentureManager", fields: [managerId], references: [id])
+  yieldIndices   Json?        @default("{}")
+  
+  fundingGoal      Decimal @db.Decimal(18, 2)
+  keyPrice         Decimal @db.Decimal(18, 2)
+  baseCurrency     String  @default("USD")
+  forceLocalCurrency Boolean @default(false)
+  exchangeRateLock Decimal? @db.Decimal(18, 4)
+  
+  totalKeys   Int
+  keysSold    Int     @default(0)
+  status      VentureStatus @default(PROPOSED)
+  totalYieldInjected Decimal @default(0.0) @db.Decimal(18, 2)
+  currentYieldPerKey Decimal @default(0.0) @db.Decimal(18, 8)
+
+  allowMultipleKeys Boolean @default(false)
+  maxKeysPerUser    Int     @default(1)
+
+  contentId          String?
+  yieldDivertPercent Decimal @default(20.0) @db.Decimal(5, 2)
+  buyoutMultiplier   Float? @default(1.5)
+
+  roiProjection      String?
+  targetDemographics String?
+  publishedContentId String?
+
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  
+  keys         ProjectKey[]
+  yieldHistory VentureTransaction[]
+
+  @@index([creatorId])
+  @@index([status])
+  @@index([contentId])
+}
+
+model ProjectKey {
+  id               String   @id @default(uuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id])
+  ventureId        String
+  venture          Venture  @relation(fields: [ventureId], references: [id])
+  
+  purchasePrice    Decimal  @db.Decimal(18, 8)
+  purchaseCurrency String
+  purchaseExchangeRate Decimal? @db.Decimal(18, 4)
+  
+  purchaseDate     DateTime @default(now())
+  yieldEarned      Decimal  @default(0.0) @db.Decimal(18, 8)
+  
+  lastSeenIndices  Json?    @default("{}")
+  
+  deviceAnchor     String 
+  quantity         Int      @default(1)
+
+  @@unique([userId, ventureId])
+  @@index([ventureId, deviceAnchor])
+}
+
+model VentureTransaction {
+  id          String   @id @default(uuid())
+  ventureId   String
+  venture     Venture  @relation(fields: [ventureId], references: [id])
+  
+  type        String
+  amount      Decimal  @db.Decimal(18, 8)
+  currency    String
+  
+  grossAmount Decimal? @db.Decimal(18, 2)
+  description String?
+  performedBy String?
+  
+  timestamp   DateTime @default(now())
+
+  @@index([ventureId])
+  @@index([type])
+}
+
+// --- Sessions & Security ---
+
+model Session {
+  id                 String   @id @default(uuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hashedRefreshToken String?
+  ip                 String?
+  device             String?
+  location           String?
+  lastActive         DateTime @default(now())
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+
+  @@index([userId])
+}
+
+model ShopProfile {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName String
+  country      String
+  trustScore   Float    @default(5.0)
+  verified     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model KycDocument {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type            String
+  fileUrl         String
+  status          String
+  ocrText         String?
+  metadata        Json?
+  rejectionReason String?
+  uploadedAt      DateTime @default(now())
+
+  @@index([userId])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  keys      Json
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// --- Finance & Wallet ---
+
+model Wallet {
+  id                    String  @id @default(uuid())
+  userId                String? @unique
+  user                  User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  venture               Venture? @relation("VentureWallet")
+  
+  shc                   Decimal @default(0.0) @db.Decimal(18, 8)
+  sol                   Decimal @default(0.0) @db.Decimal(18, 8)
+  fiat                  Decimal @default(0.0) @db.Decimal(10, 2)
+  usdLocked             Decimal @default(0.0) @db.Decimal(10, 2)
+  purchasesBalance      Decimal @default(0.0) @db.Decimal(10, 2)
+  softLocked            Decimal @default(0.0) @db.Decimal(10, 2)
+  localBalances         Json?
+  depositAddress        String? @unique
+  encryptedPrivKey      String?
+  externalWalletAddress String?
+  cryptoAddresses       Json?
+  isFrozen              Boolean @default(false)
+  transactions          Transaction[]
+  updatedAt             DateTime @updatedAt
+}
+
+model TerritoryPool {
+  id                    String   @id @default(uuid())
+  country               String
+  code                  String   @unique
+  currency              String
+  isDedicated           Boolean  @default(false)
+  adRevenue             Decimal  @default(0.0) @db.Decimal(18, 2)
+  totalStreams          Int      @default(0)
+  activeListeners       Int      @default(0)
+  historicalRevenue     Decimal  @default(0.0) @db.Decimal(18, 2)
+  entryFee              Decimal  @default(2.00) @db.Decimal(10, 2)
+  
+  shieldPrice           Decimal? @db.Decimal(10, 2)
+  shieldDurationHours   Int?     @default(24)
+  shieldCashbackPercent Float?   @default(10.0)
+  shieldRevenue         Decimal  @default(0.0) @db.Decimal(18, 2)
+  
+  dayPassPrice          Decimal? @db.Decimal(10, 2)
+  youtubeCpv            Decimal? @default(0.02) @db.Decimal(10, 4) 
+
+  exchangeRate           Decimal   @default(1.0) @db.Decimal(18, 4)
+  sweepFeePercent        Float     @default(2.0)
+  status                 String    @default("OPEN")
+  lastDistributed        DateTime?
+  splits                 Json?
+  allowWeightedInjection Boolean   @default(false)
+  ticketCashbackPercent  Float     @default(10.0)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+}
+
+model RevenueAuditLog {
+  id          String   @id @default(uuid())
+  adminId     String
+  revenueType String
+  oldValue    Decimal  @db.Decimal(18, 2)
+  newValue    Decimal  @db.Decimal(18, 2)
+  action      String
+  timestamp   DateTime @default(now())
+
+  @@index([revenueType])
+}
+
+model PayoutMethod {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  name      String
+  details   Json
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Transaction {
+  id                 String          @id @default(uuid())
+  walletId           String
+  wallet             Wallet          @relation(fields: [walletId], references: [id])
+  type               TransactionType
+  amount             Decimal         @db.Decimal(18, 8)
+  currency           String
+  status             String
+  method             String?
+  txHash             String?
+  description        String?
+  destination        String?
+  settlementAmount   Decimal?        @db.Decimal(18, 2)
+  settlementCurrency String?
+  idempotencyKey     String?
+  timestamp          DateTime        @default(now())
+
+  @@unique([walletId, idempotencyKey])
+  @@index([walletId])
+  @@index([type])
+}
+
+model Voucher {
+  id           String    @id @default(uuid())
+  code         String    @unique
+  amount       Decimal   @db.Decimal(10, 2)
+  currency     String    @default("USD")
+  status       String    @default("ACTIVE")
+  usedByUserId String?
+  usedByUser   User?     @relation(fields: [usedByUserId], references: [id])
+  usedAt       DateTime?
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime?
+}
+
+// --- Content Catalog ---
+
+model Album {
+  id              String         @id @default(uuid())
+  title           String
+  slug            String         @default("temp-slug")
+  artistName      String
+  description     String?
+  coverArt        String
+  printAssets     Json?
+  year            String
+  genre           String
+  subGenres       String[]       @default([])
+  price           String         @default("9.99")
+  barcode         String?        @unique
+  pcid            String?        @unique
+  status          AlbumStatus    @default(PENDING)
+  type            String         @default("ALBUM")
+  source          String         @default("native")
+  rejectionReason String?
+  videoUrl        String?
+  bonusVideoUrl   String?
+  videoSource     String?        @default("youtube")
+  director        String?
+  narrator        String?
+  solanaPda       String?
+  ipfsCid         String?
+  targetPools     String[]       @default(["GL"])
+  creatorId       String
+  creator         User           @relation("CreatorAlbums", fields: [creatorId], references: [id])
+  tracks          Track[]
+  royaltySplits   RoyaltySplit[]
+  redemptionCodes RedemptionCode[]
+  libraryItems    LibraryItem[]
+  segmentItems    SegmentItem[]
+  vaultListings   VaultListing[]
+  patronageListings      PatronageListing[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  submittedAt     DateTime?      @default(now())
+
+  @@unique([creatorId, slug])
+  @@index([status])
+  @@index([creatorId])
+}
+
+model Track {
+  id              String            @id @default(uuid())
+  title           String
+  slug            String            @default("temp-slug")
+  artistName      String
+  albumId         String
+  album           Album             @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  duration        Int
+  genre           String?
+  subGenres       String[]          @default([])
+  isExplicit      Boolean           @default(false)
+  audioUrl        String
+  albumArt        String?
+  ipfsCid         String?
+  metadata        Json?
+  lyrics          Json?
+  source          String            @default("native")
+  externalId      String?
+  playlists       Playlist[]        @relation("PlaylistTracks")
+  streamLogs      StreamLog[]
+  royaltySplits   RoyaltySplit[]
+  libraryItems    LibraryItem[]
+  segmentItems    SegmentItem[]
+  comments        Comment[]
+  reactions       Reaction[]
+  vectorEmbedding VectorEmbedding?
+  createdAt       DateTime          @default(now())
+
+  @@unique([albumId, slug])
+}
+
+model Reaction {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id])
+  emoji     String
+  timestamp Float    
+  isPremium Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([trackId])
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  text      String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  audioUrl  String?
+  duration  Int      @default(0)
+  likes     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ghostIdentityId String?
+  ghostIdentity   GhostIdentity? @relation(fields: [ghostIdentityId], references: [id])
+
+  @@index([trackId])
+}
+
+model VectorEmbedding {
+  trackId    String   @id
+  track      Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  embedding  Float[]
+  updatedAt  DateTime @updatedAt
+}
+
+model RoyaltySplit {
+  id        String   @id @default(uuid())
+  albumId   String
+  album     Album    @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  trackId   String?
+  track     Track?   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  name      String
+  sci       String?
+  role      String
+  share     Decimal  @db.Decimal(5, 2)
+  createdAt DateTime @default(now())
+}
+
+// --- Library Ownership ---
+
+model LibraryItem {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  albumId    String?
+  album      Album?   @relation(fields: [albumId], references: [id])
+  trackId    String?
+  track      Track?   @relation(fields: [trackId], references: [id])
+  type       String   @default("ALBUM")
+  source     String
+  acquiredAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// --- Vault & Code Distribution ---
+
+model VaultConfig {
+  id                String   @id @default(uuid())
+  country           String   @unique
+  isEnabled         Boolean  @default(true)
+  commissionPercent Float    @default(5.0)
+  minPrice          Decimal  @default(0.50) @db.Decimal(10, 2)
+  maxPrice          Decimal  @default(50.00) @db.Decimal(10, 2)
+  updatedAt         DateTime @updatedAt
+}
+
+model VaultListing {
+  id              String             @id @default(uuid())
+  creatorId       String
+  creator         User               @relation("CreatorVaultListings", fields: [creatorId], references: [id])
+  albumId         String
+  album           Album              @relation(fields: [albumId], references: [id])
+  batchId         String
+  quantity        Int
+  initialQuantity Int
+  price           Decimal            @db.Decimal(10, 2)
+  currency        String             @default("USD")
+  targetCountry   String             @default("GLOBAL")
+  status          VaultListingStatus @default(ACTIVE)
+  codes           RedemptionCode[]   @relation("ListingCodes")
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([targetCountry])
+  @@index([status])
+}
+
+model RedemptionCode {
+  id               String        @id @default(uuid())
+  code             String        @unique
+  barcodeData      String?
+  albumId          String
+  album            Album         @relation(fields: [albumId], references: [id])
+  status           CodeStatus    @default(GENERATED)
+  listingId        String?
+  listing          VaultListing? @relation("ListingCodes", fields: [listingId], references: [id])
+  ownerId          String?
+  owner            User?         @relation("CodeOwner", fields: [ownerId], references: [id])
+  verificationHash String?
+  batchId          String?
+  qrHash           String?
+  pcid             String?
+  redeemedBy       String?
+  redeemer         User?         @relation("Redeemer", fields: [redeemedBy], references: [id])
+  redeemedAt       DateTime?
+  createdAt        DateTime      @default(now())
+
+  @@index([batchId])
+  @@index([status])
+  @@index([redeemedAt])
+  @@index([ownerId])
+  @@index([pcid])
+}
+
+// --- Market & Gamification ---
+
+model MarketItem {
+  id                String   @id @default(uuid())
+  name              String
+  description       String
+  category          String
+  type              String
+  icon              String
+  imageUrl          String?
+  basePrice         Decimal  @db.Decimal(10, 2)
+  baseCurrency      String   @default("USD")
+  durationHours     Int?
+  multiplier        Float?
+  stock             Int?
+  targetPool        String?
+  regionalOverrides Json?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// --- Playlist & Engagement ---
+
+model Playlist {
+  id            String   @id @default(uuid())
+  title         String
+  slug          String   @default("my-playlist")
+  description   String?
+  coverArt      String?
+  creatorId     String
+  creator       User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  tracks        Track[]  @relation("PlaylistTracks")
+  isAiGenerated Boolean  @default(false)
+  isPublic      Boolean  @default(false)
+  followedBy    User[]   @relation("PlaylistFollowers")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([creatorId, slug])
+}
+
+model Like {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetId  String
+  type      String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, targetId])
+}
+
+model ListeningHistory {
+  id       String   @id @default(uuid())
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackId  String
+  track    Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  playedAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// --- Analytics & Logs ---
+
+model StreamLog {
+  id                 String   @id @default(uuid())
+  userId             String?
+  user               User?    @relation(fields: [userId], references: [id])
+  trackId            String
+  track              Track    @relation(fields: [trackId], references: [id])
+  eventType          String
+  duration           Int
+  isRoyaltyProcessed Boolean  @default(false)
+  usdEarned          Decimal  @default(0.0) @db.Decimal(10, 4)
+  territory          String?
+  attribution        Json?
+  ip                 String?
+  userAgent          String?
+  timestamp          DateTime @default(now())
+
+  @@index([userId])
+  @@index([trackId])
+}
+
+model DailyMetric {
+  id           String   @id @default(uuid())
+  date         DateTime @unique @db.Date
+  totalStreams Int
+  activeUsers  Int
+  totalRevenue Decimal  @db.Decimal(18, 2)
+  newUsers     Int
+  createdAt    DateTime @default(now())
+}
+
+// --- System & Notifications ---
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  timestamp DateTime @default(now())
+
+  @@index([userId, timestamp(sort: Desc)])
+}
+
+model Report {
+  id          String   @id @default(uuid())
+  targetId    String
+  targetType  String
+  reason      String
+  description String?
+  reportedBy  String
+  reporter    User     @relation("Reporter", fields: [reportedBy], references: [id])
+  status      String   @default("OPEN")
+  timestamp   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String
+  actorName String
+  action    String
+  details   Json?
+  targetId  String?
+  severity  String   @default("info")
+  timestamp DateTime @default(now())
+
+  @@unique([actorId, action, timestamp])
+}
+
+model SystemConfig {
+  key                    String   @id
+  s2eConfig              Json     @default("{}")
+  shcConfig              Json?    @default("{}")
+  usdS2eConfig           Json?
+  aiConfig               Json?    @default("{}")
+  promotionConfig        Json?    @default("{}")
+  patronConfig           Json?    @default("{}")
+  shcBoosts              Json?    @default("[]")
+  globalShieldConfig     Json?    @default("{}")
+  featureFlags           Json     @default("{}")
+  barcodeConfig          Json?
+  antiFraudConfig        Json?
+  withdrawalConfig       Json?
+  tokenomicsConfig       Json?
+  emailConfig            Json?
+  tippingConfig          Json?
+  publishingFees         Json?
+  barcodeFee             Decimal  @default(0.10)
+  paymentDiscounts       Json?
+  unlockPoolBalance      Decimal  @default(0.0) @db.Decimal(18, 2)
+  territoryPools         Json?
+  revenueConfig          Json?
+  codeConfig             Json?
+  solanaProgramId        String?
+  socialConfig           Json?    @default("{}")
+  adsConfig              Json?    @default("{}")
+  ghostConfig            Json?    @default("{}")
+  updatedAt              DateTime @default(now()) @updatedAt
+}
+
+// --- Storefront Management ---
+
+model HeroSlide {
+  id            String   @id @default(uuid())
+  type          String   @default("album")
+  title         String
+  subtitle      String
+  description   String?
+  image         String
+  badge         String?
+  primaryCta    Json?
+  secondaryCta  Json?
+  stats         Json?
+  order         Int      @default(0)
+  isActive      Boolean  @default(true)
+  targetRegions Json?
+  localization  Json?
+  createdAt     DateTime @default(now())
+}
+
+model Segment {
+  id            String        @id @default(uuid())
+  title         String
+  placement     String        @default("DASHBOARD")
+  type          String        @default("MIX")
+  layout        String        @default("carousel")
+  order         Int           @default(0)
+  isActive      Boolean       @default(true)
+  isRandom      Boolean       @default(false)
+  isAiCurated   Boolean       @default(false)
+  targetRegions Json?
+  localization  Json?
+  items         SegmentItem[]
+}
+
+model SegmentItem {
+  id        String  @id @default(uuid())
+  segmentId String
+  segment   Segment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  trackId   String?
+  track     Track?  @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  albumId   String?
+  album     Album?  @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  order     Int     @default(0)
+}
+
+// --- Advertising Module ---
+
+model AdvertiserProfile {
+  id               String     @id @default(uuid())
+  userId           String     @unique
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName     String
+  industry         String
+  primaryTerritory String
+  status           String     @default("ACTIVE")
+  kycStatus        String     @default("unverified")
+  balance          Decimal    @default(0.0) @db.Decimal(18, 2)
+  campaigns        Campaign[]
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+}
+
+model Campaign {
+  id           String            @id @default(uuid())
+  advertiserId String
+  advertiser   AdvertiserProfile @relation(fields: [advertiserId], references: [id], onDelete: Cascade)
+  name         String
+  objective    String            @default("AWARENESS")
+  format       String            @default("AUDIO")
+  status       String            @default("PENDING")
+  videoUrl     String?
+  budget       Json
+  adSets       AdSet[]
+  creatives    AdCreative[]
+  metrics      Json?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([advertiserId])
+  @@index([status])
+}
+
+model AdSet {
+  id            String   @id @default(uuid())
+  campaignId    String
+  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  name          String
+  locations     String[]
+  genres        String[]
+  miningProfile String   @default("ALL")
+  bidType       String   @default("CPM")
+  bidAmount     Decimal  @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model AdCreative {
+  id                String   @id @default(uuid())
+  campaignId        String
+  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  title             String
+  assetUrl          String
+  clickUrl          String?
+  headline          String?
+  body              String?
+  cortexScript      String?
+  voiceId           String?
+  promotedContentId String?
+  clipStart         Int?
+  clipEnd           Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model TerritoryIncubator {
+  id                  String   @id @default(uuid())
+  countryCode         String   @unique
+  countryName         String
+  reserveBalance      Decimal  @default(0.0) @db.Decimal(18, 2)
+  investorCount       Int      @default(0)
+  listenerDensity     Int      @default(0)
+  missedOpportunities Int      @default(0)
+  status              String   @default("INCUBATING")
+  seedThreshold       Decimal  @default(5000.0) @db.Decimal(18, 2)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+// --- Compliance ---
+
+model ComplianceRequest {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  type        String
+  status      String
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@unique([userId, type, status])
+}
+
+// --- DevOps ---
+
+model Deployment {
+  id          String   @id @default(uuid())
+  version     String
+  commit      String
+  status      String
+  environment String
+  deployedBy  String
+  timestamp   DateTime @default(now())
+}
+
+model Incident {
+  id          String   @id @default(uuid())
+  title       String
+  description String
+  severity    String
+  status      String
+  startedAt   DateTime @default(now())
+  resolvedAt  DateTime @default(now())
+  timestamp   DateTime @default(now())
+}
+
+// --- Ghost Identity ---
+
+model GhostIdentity {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  handle      String   @unique // The unique @ghostname
+  displayName String
+  avatar      String
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  
+  posts       Post[]
+  comments    Comment[]
+
+  @@index([handle])
+}
+
+// --- Deposit Address ---
+
+model DepositAddress {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+  address         String    @unique
+  derivationIndex Int
+  derivationAcct  Int       @default(0)
+  status          String    @default("ACTIVE") // ACTIVE, COMPLETED, EXPIRED
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+
+  @@index([address])
+  @@index([userId])
+}
+
+// --- Patronage Market System ---
+
+model PatronageListing {
+  id             String          @id @default(uuid())
+  creatorId      String
+  creator        User            @relation("CreatorListings", fields: [creatorId], references: [id])
+  contentId      String          // ID of Album/Movie
+  content        Album           @relation(fields: [contentId], references: [id])
+  
+  // Snapshot data to avoid heavy joins for display
+  creatorName    String
+  contentTitle   String
+  contentArt     String
+  
+  poolCode       String          @default("GL")
+  currentRevenue Decimal         @default(0.0) @db.Decimal(18, 2)
+  currency       String          @default("USD")
+  
+  status         String          @default("ACTIVE") // ACTIVE, SETTLED, ARCHIVED
+  settledAt      DateTime?
+  previewUrl     String?
+
+  tiers          PatronageTier[]
+  subscriptions  UserPatronageSubscription[]
+  
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([creatorId])
+  @@index([status])
+}
+
+model PatronageTier {
+  id                  String  @id @default(uuid())
+  listingId           String
+  listing             PatronageListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  
+  name                String  // Bronze, Silver, Gold
+  price               Decimal @db.Decimal(10, 2)
+  currency            String
+  
+  durationDays        Int     @default(30)
+  boosterDurationDays Int     @default(30)
+  
+  dailySkips          Int     @default(0) // -1 for unlimited
+  isAdFree            Boolean @default(false)
+  miningMultiplier    Float   @default(1.0)
+  perkDescription     String?
+
+  subscriptions       UserPatronageSubscription[]
+}
+
+model UserPatronageSubscription {
+  id           String           @id @default(uuid())
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  listingId    String
+  listing      PatronageListing @relation(fields: [listingId], references: [id])
+  
+  tierId       String
+  tier         PatronageTier    @relation(fields: [tierId], references: [id])
+  
+  status       String           @default("ACTIVE") // ACTIVE, QUEUED, EXPIRED, CANCELLED
+  
+  startDate    DateTime         @default(now())
+  endDate      DateTime
+  purchaseDate DateTime         @default(now())
+  
+  pricePaid    Decimal          @db.Decimal(10, 2)
+  
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([status])
+}
+
+model WalletSubscription {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  amount          Decimal  @db.Decimal(10, 2)
+  currency        String
+  frequencyDays   Int
+  
+  isActive        Boolean  @default(true)
+  nextChargeDate  DateTime
+  paymentMethodId String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// --- Deposit Address ---
+
+model DepositAddress {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address         String    @unique
+  derivationIndex Int
+  derivationAcct  Int       @default(0)
+  status          String    @default("ACTIVE") // ACTIVE, COMPLETED, EXPIRED
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
+
+  @@index([address])
+  @@index([userId])
+}
