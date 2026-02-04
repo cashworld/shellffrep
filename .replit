@@ -43,3 +43,6 @@ waitForPort = 5000
 
 [userenv.shared]
 VITE_USE_MOCK = "false"
+
+[agent]
+integrations = ["resend:1.0.0"]
