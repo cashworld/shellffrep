@@ -1,0 +1,170 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0" />
+    <meta name="theme-color" content="#121212" />
+    <title>Shellff | Web3 Streaming</title>
+    <link rel="manifest" href="./manifest.json" />
+    
+    <!-- Fonts: Poppins and Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Google IMA SDK (Video/Audio Ads) -->
+    <script src="//imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+    
+    <!-- Google Publisher Tag (Display Ads) -->
+    <script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>
+
+    <!-- Tailwind CSS (CDN for rapid prototyping) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              shellff: {
+                purple: '#9B5DE5',
+                teal: '#00F5D4',
+                dark: '#121212',
+                surface: '#1E1E1E',
+                gray: '#2A2A2A',
+                neutral: '#B3B3B3'
+              }
+            },
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+              display: ['Poppins', 'sans-serif'],
+            },
+            boxShadow: {
+              'glow-purple': '0 0 15px rgba(155, 93, 229, 0.5)',
+              'glow-teal': '0 0 15px rgba(0, 245, 212, 0.4)',
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      /* Shellff Branded Scrollbar */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #121212; 
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #2A2A2A; 
+        border-radius: 4px;
+        border: 2px solid #121212; /* Creates padding effect */
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #9B5DE5; /* Neon Purple on hover */
+      }
+      /* Firefox */
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: #2A2A2A #121212;
+      }
+      
+      body {
+        background-color: #121212;
+      }
+      
+      /* Utilities */
+      .custom-scrollbar::-webkit-scrollbar {
+        width: 6px;
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.2.0",
+    "react/jsx-runtime": "https://esm.sh/react@18.2.0/jsx-runtime",
+    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client?deps=react@18.2.0",
+    "react-dom": "https://esm.sh/react-dom@18.2.0?deps=react@18.2.0",
+    "lucide-react": "https://esm.sh/lucide-react@0.294.0?deps=react@18.2.0",
+    "hls.js": "https://esm.sh/hls.js@^1.6.15",
+    "bs58": "https://esm.sh/bs58@^6.0.0",
+    "tweetnacl": "https://esm.sh/tweetnacl@^1.0.3",
+    "react-window": "https://esm.sh/react-window@1.8.10?deps=react@18.2.0,react-dom@18.2.0",
+    "recharts": "https://esm.sh/recharts@2.10.3?deps=react@18.2.0,react-dom@18.2.0,lodash@4.17.21",
+    "socket.io-client": "https://esm.sh/socket.io-client@^4.7.2",
+    "@google/genai": "https://esm.sh/@google/genai@^0.2.0",
+    "jspdf": "https://esm.sh/jspdf@2.5.1",
+    "qrcode": "https://esm.sh/qrcode@1.5.3",
+    "html5-qrcode": "https://esm.sh/html5-qrcode@^2.3.8",
+    "axios": "https://esm.sh/axios@^1.6.2",
+    "lodash": "https://esm.sh/lodash@4.17.21",
+    "lodash/": "https://esm.sh/lodash@4.17.21/",
+    "lodash/uniqBy": "https://esm.sh/lodash@4.17.21/uniqBy",
+    "class-validator": "https://esm.sh/class-validator@^0.14.3",
+    "class-transformer": "https://esm.sh/class-transformer@^0.5.1",
+    "rxjs": "https://esm.sh/rxjs@^7.8.2",
+    "buffer": "https://esm.sh/buffer@^6.0.3",
+    "@solana/web3.js": "https://esm.sh/@solana/web3.js@^1.98.4",
+    "@solana/spl-token": "https://esm.sh/@solana/spl-token@^0.4.14",
+    "@coral-xyz/anchor": "https://esm.sh/@coral-xyz/anchor@^0.32.1",
+    "file-type": "https://esm.sh/file-type@^21.3.0",
+    "cookie-parser": "https://esm.sh/cookie-parser@^1.4.7",
+    "@casl/ability": "https://esm.sh/@casl/ability@^6.8.0",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
+    "react/": "https://esm.sh/react@^19.2.4/",
+    "express": "https://esm.sh/express@^5.2.1",
+    "@prisma/client": "https://esm.sh/@prisma/client@^7.3.0",
+    "@nestjs/common": "https://esm.sh/@nestjs/common@^11.1.12",
+    "helmet": "https://esm.sh/helmet@^8.1.0",
+    "fs": "https://esm.sh/fs@^0.0.1-security",
+    "@nestjs/core": "https://esm.sh/@nestjs/core@^11.1.12",
+    "path": "https://esm.sh/path@^0.12.7",
+    "bcrypt": "https://esm.sh/bcrypt@^6.0.0",
+    "crypto": "https://esm.sh/crypto@^1.0.1",
+    "socket.io": "https://esm.sh/socket.io@^4.8.3",
+    "vite": "https://esm.sh/vite@^7.3.1",
+    "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.2",
+    "compression": "https://esm.sh/compression@^1.8.1",
+    "@nestjs/jwt": "https://esm.sh/@nestjs/jwt@^11.0.2",
+    "@nestjs/throttler": "https://esm.sh/@nestjs/throttler@^6.5.0",
+    "passport-jwt": "https://esm.sh/passport-jwt@^4.0.1",
+    "@nestjs/swagger": "https://esm.sh/@nestjs/swagger@^11.2.5",
+    "@nestjs/axios": "https://esm.sh/@nestjs/axios@^4.0.1",
+    "cache-manager-redis-store": "https://esm.sh/cache-manager-redis-store@^3.0.1",
+    "@nestjs/platform-express": "https://esm.sh/@nestjs/platform-express@^11.1.12",
+    "@nestjs/config": "https://esm.sh/@nestjs/config@^4.0.2",
+    "form-data": "https://esm.sh/form-data@^4.0.5",
+    "web-push": "https://esm.sh/web-push@^3.6.7",
+    "@aws-sdk/client-s3": "https://esm.sh/@aws-sdk/client-s3@^3.980.0",
+    "@nestjs/passport": "https://esm.sh/@nestjs/passport@^11.0.5",
+    "@nestjs/cache-manager": "https://esm.sh/@nestjs/cache-manager@^3.1.0",
+    "cache-manager": "https://esm.sh/cache-manager@^7.2.8",
+    "@nestjs/websockets": "https://esm.sh/@nestjs/websockets@^11.1.12",
+    "fluent-ffmpeg": "https://esm.sh/fluent-ffmpeg@^2.1.3",
+    "@nestjs/serve-static": "https://esm.sh/@nestjs/serve-static@^5.0.4",
+    "stream": "https://esm.sh/stream@^0.0.3",
+    "rxjs/": "https://esm.sh/rxjs@^7.8.2/",
+    "os": "https://esm.sh/os@^0.1.2",
+    "@aws-sdk/s3-request-presigner": "https://esm.sh/@aws-sdk/s3-request-presigner@^3.980.0",
+    "bull": "https://esm.sh/bull@^4.16.5",
+    "@nestjs/schedule": "https://esm.sh/@nestjs/schedule@^6.1.0",
+    "@socket.io/redis-adapter": "https://esm.sh/@socket.io/redis-adapter@^8.3.0",
+    "redis": "https://esm.sh/redis@^5.10.0",
+    "@nestjs/bull": "https://esm.sh/@nestjs/bull@^11.0.4",
+    "@nestjs-modules/mailer/": "https://esm.sh/@nestjs-modules/mailer@^2.0.2/",
+    "@nestjs-modules/mailer": "https://esm.sh/@nestjs-modules/mailer@^2.0.2",
+    "@aws-sdk/client-secrets-manager": "https://esm.sh/@aws-sdk/client-secrets-manager@^3.980.0",
+    "bip39": "https://esm.sh/bip39@^3.1.0",
+    "ed25519-hd-key": "https://esm.sh/ed25519-hd-key@^1.3.0",
+    "url": "https://esm.sh/url@^0.11.4"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-shellff-dark text-white antialiased">
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>

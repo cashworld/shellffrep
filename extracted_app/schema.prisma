@@ -1,0 +1,156 @@
+// 1. Data Source & Generator
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 2. Enums
+enum Role {
+  LISTENER
+  CREATOR
+  ADMIN
+}
+
+enum TrackSource {
+  NATIVE
+  YOUTUBE
+  SOUNDCLOUD
+  AUDIOMACK
+}
+
+enum AlbumStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum TransactionType {
+  MINING
+  ROYALTY
+  PURCHASE
+  WITHDRAWAL
+  DEPOSIT
+  PUBLISHING_FEE
+}
+
+enum TransactionStatus {
+  COMPLETED
+  PENDING
+  FAILED
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ALERT
+}
+
+// 3. Models
+model User {
+  id             String         @id @default(uuid())
+  email          String         @unique
+  password       String
+  name           String
+  role           Role           @default(LISTENER)
+  availableRoles String[]
+  sci            String?        @unique
+  avatar         String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  
+  // Relations
+  wallet         Wallet?
+  albums         Album[]
+  playlists      Playlist[]
+  transactions   Transaction[]
+  notifications  Notification[]
+}
+
+model Wallet {
+  id     String @id @default(uuid())
+  shc    Float  @default(0.0)
+  sol    Float  @default(0.0)
+  fiat   Float  @default(0.0)
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id])
+}
+
+model Album {
+  id          String      @id @default(uuid())
+  title       String
+  artistName  String
+  coverArt    String
+  year        String
+  genre       String
+  price       String
+  description String
+  barcode     String?     @unique
+  status      AlbumStatus @default(DRAFT)
+  submittedAt DateTime    @default(now())
+  creatorId   String
+  
+  // Relations
+  creator     User        @relation(fields: [creatorId], references: [id])
+  tracks      Track[]
+}
+
+model Track {
+  id         String      @id @default(uuid())
+  title      String
+  artistName String
+  albumArt   String
+  duration   Int
+  genre      String?
+  source     TrackSource
+  externalId String?
+  audioUrl   String?
+  albumId    String?
+  
+  // Relations
+  album      Album?      @relation(fields: [albumId], references: [id])
+  playlists  Playlist[]  @relation("PlaylistTracks")
+}
+
+model Playlist {
+  id            String   @id @default(uuid())
+  title         String
+  description   String?
+  coverArt      String?
+  isAiGenerated Boolean  @default(false)
+  ownerId       String
+  
+  // Relations
+  owner         User     @relation(fields: [ownerId], references: [id])
+  tracks        Track[]  @relation("PlaylistTracks")
+}
+
+model Transaction {
+  id      String            @id @default(uuid())
+  type    TransactionType
+  amount  String
+  status  TransactionStatus
+  date    DateTime          @default(now())
+  userId  String
+  
+  // Relations
+  user    User              @relation(fields: [userId], references: [id])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  timestamp DateTime         @default(now())
+  userId    String
+  
+  // Relations
+  user      User             @relation(fields: [userId], references: [id])
+}

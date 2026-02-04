@@ -1,0 +1,14 @@
+
+fastapi
+uvicorn
+redis
+requests
+numpy
+faster-whisper
+llama-cpp-python
+sentence-transformers
+faiss-cpu
+onnxruntime
+librosa
+python-multipart
+slowapi

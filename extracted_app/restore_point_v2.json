@@ -1,0 +1,11 @@
+{
+  "timestamp": "2024-05-20T14:30:00.000Z",
+  "snapshot_id": "shellff-core-v2-stable",
+  "version": "2.1.0",
+  "description": "Stable baseline including: Multi-currency Territory Pools, Shellff Cortex AI integration, Strategic Venture system, and PWA offline capabilities.",
+  "checksums": {
+    "app_logic": "verified",
+    "ai_engine": "verified",
+    "financial_hub": "verified"
+  }
+}

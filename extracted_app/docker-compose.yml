@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  # Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: shellff_db
+    environment:
+      POSTGRES_USER: shellff
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: shellff_local
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - shellff-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shellff -d shellff_local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Cache & Queues
+  redis:
+    image: redis:7-alpine
+    container_name: shellff_redis
+    networks:
+      - shellff-net
+
+  # AI Cortex (Python/FastAPI)
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: shellff_cortex
+    ports:
+      - "8000:8000"
+    networks:
+      - shellff-net
+    environment:
+      - NEST_API_URL=http://backend:3001/api/v1
+      - ADMIN_SECRET=secure_admin_secret
+
+  # Backend API
+  backend:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: shellff_api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      ai-service:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://shellff:password123@postgres:5432/shellff_local?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      AI_SERVICE_URL: http://ai-service:8000
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+    ports:
+      - "3001:3001"
+    networks:
+      - shellff-net
+    volumes:
+      - ./backend/uploads:/usr/src/app/uploads
+
+  # Frontend PWA (Served via Nginx)
+  frontend:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: shellff_web
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    networks:
+      - shellff-net
+
+volumes:
+  postgres_data:
+
+networks:
+  shellff-net:
+    driver: bridge

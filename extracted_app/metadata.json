@@ -1,0 +1,8 @@
+{
+  "name": "Shellff - Web3 Music Streaming",
+  "description": "Decentralized music streaming platform with S2E (Stream-to-Earn) mechanics, creator tools, and robust admin controls.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

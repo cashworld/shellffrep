@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-01-14T12:00:00.000Z",
+  "snapshot_id": "unified-mock-architecture-v1",
+  "description": "Unified mock server logic. All services now route through api.ts for consistent session state.",
+  "files": [
+    "services/api.ts",
+    "services/devOpsService.ts",
+    "services/complianceService.ts",
+    "services/analyticsService.ts"
+  ]
+}
