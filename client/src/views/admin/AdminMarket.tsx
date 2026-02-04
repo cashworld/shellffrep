@@ -51,9 +51,9 @@ export const AdminMarket: React.FC<AdminMarketProps> = ({ onNotify }) => {
             
             const finalItems = Array.isArray(marketItems) && marketItems.length > 0 ? marketItems : MOCK_MARKET_ITEMS;
             setItems(finalItems);
-            setPools(territoryPools);
+            setPools(Array.isArray(territoryPools) ? territoryPools : []);
             
-            if (config.spendConfig) setSpendOptions(config.spendConfig);
+            if (config?.spendConfig && Array.isArray(config.spendConfig)) setSpendOptions(config.spendConfig);
 
             if (activeSubTab === 'revenue') {
                 const revData = await apiClient.get<MarketRevenueRecord[]>('/admin/market/revenue').catch(() => []);

@@ -109,7 +109,7 @@ export const AdminVentures: React.FC<AdminVenturesProps> = ({ onNotify }) => {
             if (isMounted.current) {
                 const combined = Array.isArray(vList) && vList.length > 0 ? vList : MOCK_VENTURES;
                 setVentures(combined);
-                setUsers(uList);
+                setUsers(Array.isArray(uList) ? uList : []);
                 if (config?.featureFlags) setFeatureFlags(config.featureFlags);
             }
         } catch (e) {
