@@ -362,6 +362,16 @@ export const apiClient = {
     }
   },
 
+  patch: async <T>(endpoint: string, data?: any, config?: AxiosRequestConfig): Promise<T> => {
+    try {
+      const response: AxiosResponse<T> = await axiosInstance.patch(endpoint, data, config);
+      return response.data;
+    } catch (error: any) {
+      console.error(`API PATCH Error [${endpoint}]:`, error);
+      throw error.response?.data || error.message;
+    }
+  },
+
   delete: async <T>(endpoint: string, config?: AxiosRequestConfig): Promise<T> => {
     try {
       const response: AxiosResponse<T> = await axiosInstance.delete(endpoint, config);

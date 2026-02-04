@@ -42,6 +42,23 @@ const authMiddleware = async (req: Request, res: Response, next: () => void) => 
 };
 
 // Admin middleware
+// Optional auth middleware - same as authMiddleware but explicitly for routes that can work with or without auth
+const optionalAuthMiddleware = async (req: Request, res: Response, next: () => void) => {
+  const token = req.cookies?.token || req.headers.authorization?.replace("Bearer ", "");
+  if (!token) {
+    (req as any).user = null;
+    return next();
+  }
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+    const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
+    (req as any).user = user;
+  } catch {
+    (req as any).user = null;
+  }
+  next();
+};
+
 const adminMiddleware = async (req: Request, res: Response, next: () => void) => {
   const user = (req as any).user;
   if (!user || user.role !== "admin") {
@@ -729,6 +746,40 @@ export async function registerRoutes(
     res.json(config?.patronConfig || {});
   });
 
+  // Admin: Get all patronage listings for management
+  app.get("/api/v1/admin/patronage/listings", authMiddleware, adminMiddleware, async (_req, res) => {
+    try {
+      const listings = await prisma.patronageListing.findMany({
+        include: { tiers: true, creator: { select: { id: true, name: true, avatar: true } } },
+        orderBy: { createdAt: "desc" }
+      });
+      res.json(listings);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch patronage listings" });
+    }
+  });
+
+  // Admin: Toggle featured status for a patronage listing
+  app.patch("/api/v1/admin/patronage/:id/feature", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { featuredOnDiscover, featuredOrder } = req.body;
+      
+      const updated = await prisma.patronageListing.update({
+        where: { id },
+        data: { 
+          featuredOnDiscover: featuredOnDiscover ?? undefined,
+          featuredOrder: featuredOrder ?? undefined
+        },
+        include: { tiers: true }
+      });
+      
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update listing feature status" });
+    }
+  });
+
   app.get("/api/v1/admin/promotion/config", async (_req, res) => {
     const config = await prisma.systemConfig.findFirst();
     res.json(config?.promotionConfig || {});
@@ -1048,6 +1099,30 @@ export async function registerRoutes(
       orderBy: { createdAt: "desc" }
     });
     res.json(listings);
+  });
+
+  // Featured Patronage Listings for Discover Page (with territory filtering)
+  app.get("/api/v1/patronage/featured", optionalAuthMiddleware, async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const userPoolCode = user?.homeCountry || "GL";
+      
+      const listings = await prisma.patronageListing.findMany({
+        where: { 
+          status: "ACTIVE",
+          featuredOnDiscover: true,
+          OR: [
+            { poolCode: userPoolCode },
+            { poolCode: "GL" }
+          ]
+        },
+        include: { tiers: true, creator: { select: { id: true, name: true, avatar: true } } },
+        orderBy: { featuredOrder: "asc" }
+      });
+      res.json(listings);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch featured listings" });
+    }
   });
 
   // ===== VENTURES ROUTES =====

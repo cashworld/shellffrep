@@ -104,6 +104,8 @@ export interface PatronageListing {
     createdAt: string;
     settledAt?: string;
     previewUrl?: string; // New field for media previews
+    featuredOnDiscover?: boolean; // Admin-controlled feature flag
+    featuredOrder?: number; // Display order on Discover
 }
 
 export interface PatronageTier {

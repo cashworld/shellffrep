@@ -1,16 +1,12 @@
-
-import React, { useEffect, useState } from 'react';
-import { TaxonomyNode, Album, Track, StorefrontSegment, PatronageListing } from '../../types';
+import { TaxonomyNode, Album, Track, StorefrontSegment } from '../../types';
 import { WorldTile } from './WorldTile';
-import { AlbumCard } from '../AlbumCard';
-import { TrendingUp, Sparkles, Zap, ChevronLeft, ChevronRight, Crown } from 'lucide-react';
-import { MOCK_ALBUMS, MOCK_TRACKS } from '../../constants';
+import { TrendingUp, Sparkles } from 'lucide-react';
 import { SegmentCarousel } from '../SegmentCarousel';
-import { apiClient } from '../../services/api';
+import { PatronageMarketsSegment } from './PatronageMarketsSegment';
 
 interface DiscoverLandingProps {
     worlds: TaxonomyNode[];
-    segments: StorefrontSegment[]; // Dynamic segments from API
+    segments: StorefrontSegment[];
     onWorldClick: (world: TaxonomyNode) => void;
     onViewAlbum: (album: Album) => void;
     onNavigate: (view: any, params?: any) => void;
@@ -22,16 +18,7 @@ interface DiscoverLandingProps {
 export const DiscoverLanding: React.FC<DiscoverLandingProps> = ({ 
     worlds, segments, onWorldClick, onViewAlbum, onNavigate, onPlay, currentTrack, isPlaying 
 }) => {
-    // Featured Worlds Logic (Always present as taxonomy header)
     const featuredWorlds = worlds.filter(w => w.isFeatured).length > 0 ? worlds.filter(w => w.isFeatured) : worlds.slice(0, 5);
-    
-    // Patronage Listings State
-    const [patronageListings, setPatronageListings] = useState<PatronageListing[]>([]);
-
-    useEffect(() => {
-        // Fetch hardcoded mock listings from API service
-        apiClient.get<PatronageListing[]>('/market/patronage/listings').then(setPatronageListings).catch(() => {});
-    }, []);
 
     return (
         <div className="space-y-12 animate-fade-in">
@@ -49,45 +36,8 @@ export const DiscoverLanding: React.FC<DiscoverLandingProps> = ({
                 </div>
             </section>
 
-            {/* HARDCODED: PATRONAGE MARKETS RAIL */}
-            {patronageListings.length > 0 && (
-                <section>
-                    <div className="flex justify-between items-center mb-6">
-                        <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                            <Crown size={24} className="text-yellow-500 fill-yellow-500" /> Patronage Markets
-                        </h3>
-                        <button 
-                            className="text-sm text-yellow-500 hover:text-white font-medium transition-colors"
-                            onClick={() => onNavigate('market', { tab: 'patronage' })}
-                        >
-                            View All Markets
-                        </button>
-                    </div>
-                    
-                    <div className="flex gap-6 overflow-x-auto pb-4 scrollbar-hide snap-x snap-mandatory">
-                        {patronageListings.map(listing => (
-                            <div 
-                                key={listing.id} 
-                                className="snap-start shrink-0 w-64 group cursor-pointer" 
-                                onClick={() => onNavigate('market', { tab: 'patronage', listingId: listing.id })}
-                            >
-                                <div className="aspect-square relative rounded-2xl overflow-hidden mb-3 shadow-lg border border-shellff-gray group-hover:border-yellow-500 transition-all">
-                                    <img src={listing.contentArt} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" alt={listing.contentTitle} />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-4">
-                                        <div className="translate-y-4 group-hover:translate-y-0 transition-transform">
-                                            <h4 className="text-lg font-bold text-white truncate">{listing.contentTitle}</h4>
-                                            <p className="text-xs text-shellff-neutral">{listing.creatorName}</p>
-                                        </div>
-                                    </div>
-                                    <div className="absolute top-3 right-3 bg-yellow-500 text-black text-[10px] font-bold px-2 py-1 rounded uppercase shadow-lg">
-                                        {listing.tiers.length} Tiers
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </section>
-            )}
+            {/* Patronage Markets Segment - Below Featured Worlds */}
+            <PatronageMarketsSegment onNavigate={onNavigate} />
 
             {/* Dynamic Segments (Admin Controlled) */}
             {segments.map((segment) => (

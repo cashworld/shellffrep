@@ -1,11 +1,9 @@
-
-import React, { useState, useEffect } from 'react';
-import { Card } from '../../components/Card';
-import { Button } from '../../components/Button';
+import { useState, useEffect } from 'react';
 import { Tabs } from '../../components/Tabs';
 import { ListingCreator } from './patronage/ListingCreator';
 import { SettlementDashboard } from './patronage/SettlementDashboard';
 import { TierConfig } from './patronage/TierConfig';
+import { FeaturedListings } from './patronage/FeaturedListings';
 import { PatronConfig } from '../../types';
 import { adminService } from '../../services/adminService';
 
@@ -14,9 +12,8 @@ interface AdminPatronageProps {
 }
 
 export const AdminPatronage: React.FC<AdminPatronageProps> = ({ onNotify }) => {
-    const [activeTab, setActiveTab] = useState('listings');
+    const [activeTab, setActiveTab] = useState('featured');
     const [config, setConfig] = useState<PatronConfig | null>(null);
-    const [isLoading, setIsLoading] = useState(false);
 
     useEffect(() => {
         loadConfig();
@@ -27,7 +24,6 @@ export const AdminPatronage: React.FC<AdminPatronageProps> = ({ onNotify }) => {
             const data = await adminService.getPatronConfig();
             setConfig(data);
         } catch {
-            // Safe default if fetch fails
             setConfig({ 
                 enabled: true, 
                 pointThreshold: 5, 
@@ -35,7 +31,11 @@ export const AdminPatronage: React.FC<AdminPatronageProps> = ({ onNotify }) => {
                 gracePeriodHours: 24, 
                 pointWeights: { single: 1, album: 2, audiobook: 2, movie: 3 }, 
                 adShieldTiers: [], 
-                ticketCashbackPercent: 5 
+                ticketCashbackPercent: 5,
+                earningModePenalty: 0.5,
+                globalDayPassPrice: 0.99,
+                adGateEnabled: true,
+                adGateDurationMinutes: 60
             });
         }
     };
@@ -47,7 +47,7 @@ export const AdminPatronage: React.FC<AdminPatronageProps> = ({ onNotify }) => {
                     <h3 className="text-xl font-bold text-white flex items-center gap-2">
                         Patronage Markets
                     </h3>
-                    <p className="text-shellff-neutral text-sm">Manage subscription listings, settlements, and tiers.</p>
+                    <p className="text-shellff-neutral text-sm">Manage subscription listings, featured content, settlements, and tiers.</p>
                 </div>
             </div>
 
@@ -55,12 +55,14 @@ export const AdminPatronage: React.FC<AdminPatronageProps> = ({ onNotify }) => {
                 activeTab={activeTab} 
                 onChange={setActiveTab}
                 tabs={[
+                    { id: 'featured', label: 'Featured on Discover' },
                     { id: 'listings', label: 'Create Market' },
                     { id: 'settlement', label: 'Settlement' },
                     { id: 'tiers', label: 'Global Tier Config' }
                 ]}
             />
 
+            {activeTab === 'featured' && <FeaturedListings onNotify={onNotify} />}
             {activeTab === 'listings' && <ListingCreator onNotify={onNotify} />}
             {activeTab === 'settlement' && <SettlementDashboard onNotify={onNotify} />}
             {activeTab === 'tiers' && config && <TierConfig config={config} onSave={(c) => adminService.updatePatronConfig(c).then(() => onNotify('success', 'Config Saved'))} />}

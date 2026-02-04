@@ -1132,6 +1132,10 @@ model PatronageListing {
   status         String          @default("ACTIVE") // ACTIVE, SETTLED, ARCHIVED
   settledAt      DateTime?
   previewUrl     String?
+  
+  // Discover Page Feature Flags
+  featuredOnDiscover Boolean     @default(false)
+  featuredOrder      Int         @default(0)
 
   tiers          PatronageTier[]
   subscriptions  UserPatronageSubscription[]
@@ -1141,6 +1145,7 @@ model PatronageListing {
 
   @@index([creatorId])
   @@index([status])
+  @@index([featuredOnDiscover])
 }
 
 model PatronageTier {
