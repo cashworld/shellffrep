@@ -22,6 +22,21 @@ All accounts use password: `shellff123`
 - manager@shellff.com (manager)
 - shop1@shellff.com (shop - Vinyl Haven)
 
+### Seeding Production Data
+Two methods to seed demo users, content, and system config:
+
+1. **Command Line (Development)**:
+   ```bash
+   npx tsx server/seed-all.ts
+   ```
+
+2. **API Endpoint (Production)**: Requires admin authentication
+   - Login as admin@shellff.com, then call:
+   ```bash
+   POST /api/v1/admin/seed
+   ```
+   This seeds users, wallets, system config, albums, tracks, patronage listings, and segments.
+
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
