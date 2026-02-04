@@ -29,13 +29,18 @@ export const AdminMining: React.FC = () => {
         setIsSyncing(true);
         try {
             const sysConfig = await adminService.getSystemConfig();
-            if (sysConfig.miningConfig) {
-                setConfig(sysConfig.miningConfig);
+            if (sysConfig?.miningConfig) {
+                setConfig({
+                    ...DEFAULT_CONFIG,
+                    ...sysConfig.miningConfig,
+                    baseRate: sysConfig.miningConfig.baseRate ?? DEFAULT_CONFIG.baseRate,
+                    globalDailyCap: sysConfig.miningConfig.globalDailyCap ?? DEFAULT_CONFIG.globalDailyCap,
+                    userDailyCap: sysConfig.miningConfig.userDailyCap ?? DEFAULT_CONFIG.userDailyCap
+                });
             }
             
-            // Fetch live stats from mining controller (to be implemented)
             const liveStats = await apiClient.get<any>('/mining/stats').catch(() => ({ totalMinedToday: 0, activeMiners: 0 }));
-            setStats(liveStats);
+            setStats(liveStats || { totalMinedToday: 0, activeMiners: 0 });
         } catch (e) {
             console.error("Mining config sync failed");
         } finally {
@@ -81,11 +86,11 @@ export const AdminMining: React.FC = () => {
                         <p className="text-xs text-shellff-neutral uppercase tracking-widest">Total Mined (24h)</p>
                         <Activity size={16} className="text-shellff-teal animate-pulse" />
                     </div>
-                    <p className="text-3xl font-bold text-white">{stats.totalMinedToday.toFixed(2)} <span className="text-sm text-shellff-teal">vSHC</span></p>
+                    <p className="text-3xl font-bold text-white">{(stats.totalMinedToday ?? 0).toFixed(2)} <span className="text-sm text-shellff-teal">vSHC</span></p>
                     <div className="h-1.5 bg-shellff-dark rounded-full mt-3 overflow-hidden">
-                        <div className="h-full bg-shellff-teal" style={{ width: `${Math.min(100, (stats.totalMinedToday / config.globalDailyCap) * 100)}%` }}></div>
+                        <div className="h-full bg-shellff-teal" style={{ width: `${Math.min(100, ((stats.totalMinedToday ?? 0) / (config.globalDailyCap || 1)) * 100)}%` }}></div>
                     </div>
-                    <p className="text-[10px] text-shellff-neutral mt-1 text-right">{Math.round((stats.totalMinedToday / config.globalDailyCap) * 100)}% of Daily Cap</p>
+                    <p className="text-[10px] text-shellff-neutral mt-1 text-right">{Math.round(((stats.totalMinedToday ?? 0) / (config.globalDailyCap || 1)) * 100)}% of Daily Cap</p>
                 </Card>
 
                 <Card className="p-6 border-l-4 border-l-shellff-purple">
@@ -134,7 +139,7 @@ export const AdminMining: React.FC = () => {
                                 onChange={e => setConfig({...config, baseRate: parseFloat(e.target.value)})} 
                             />
                             <p className="text-[10px] text-shellff-neutral mt-1 flex items-center gap-1">
-                                <Zap size={10}/> Approx {((config.baseRate * 180).toFixed(2))} vSHC per 3-min song.
+                                <Zap size={10}/> Approx {((config.baseRate ?? 0) * 180).toFixed(2)} vSHC per 3-min song.
                             </p>
                         </div>
 

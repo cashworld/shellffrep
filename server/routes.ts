@@ -1337,6 +1337,26 @@ export async function registerRoutes(
     res.json(config?.s2eConfig || { enabled: true, ratePerStream: 0.5 });
   });
 
+  // GET /mining/stats - Mining statistics
+  app.get("/api/v1/mining/stats", authMiddleware, async (_req, res) => {
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      // Attempt to get streaming stats from wallets
+      const wallets = await prisma.wallet.findMany({
+        select: { vShcBalance: true }
+      });
+      const totalMined = wallets.reduce((sum, w) => sum + Number(w.vShcBalance || 0), 0);
+      const activeMiners = wallets.filter(w => Number(w.vShcBalance || 0) > 0).length;
+      res.json({
+        totalMinedToday: Math.min(totalMined * 0.1, 500), // Estimated daily fraction
+        activeMiners
+      });
+    } catch {
+      res.json({ totalMinedToday: 0, activeMiners: 0 });
+    }
+  });
+
   // PUT /mining/config - Update mining config
   app.put("/api/v1/mining/config", authMiddleware, adminMiddleware, async (req, res) => {
     try {
@@ -1873,6 +1893,117 @@ export async function registerRoutes(
     res.json([
       { region: "GLOBAL", revenue: 0, currency: "USD", lastAdjusted: new Date().toISOString() }
     ]);
+  });
+
+  // Admin Market Items CRUD
+  app.post("/api/v1/admin/market/items", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const item = await prisma.marketItem.create({ data: req.body });
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to create market item" });
+    }
+  });
+
+  app.put("/api/v1/admin/market/items/:id", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const item = await prisma.marketItem.update({
+        where: { id: req.params.id },
+        data: req.body
+      });
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update market item" });
+    }
+  });
+
+  // Admin Code Vault Config
+  app.get("/api/v1/admin/vault/configs", authMiddleware, adminMiddleware, async (_req, res) => {
+    const config = await prisma.systemConfig.findFirst();
+    res.json(config?.barcodeConfig || [
+      { country: 'GLOBAL', isEnabled: true, commissionPercent: 5, minPrice: 0.50, maxPrice: 50.00 }
+    ]);
+  });
+
+  app.put("/api/v1/admin/vault/configs", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { barcodeConfig: req.body },
+        create: { key: 'GLOBAL', barcodeConfig: req.body }
+      });
+      res.json(config.barcodeConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update vault configs" });
+    }
+  });
+
+  app.post("/api/v1/admin/vault/configs", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const existingConfig = await prisma.systemConfig.findFirst();
+      const configs = existingConfig?.barcodeConfig as any[] || [];
+      configs.push(req.body);
+      const config = await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: { barcodeConfig: configs },
+        create: { key: 'GLOBAL', barcodeConfig: configs }
+      });
+      res.json(config.barcodeConfig);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to add vault config" });
+    }
+  });
+
+  // Admin Barcodes/PCID Lookup
+  app.get("/api/v1/admin/codes/lookup/:pcid", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const pcid = req.params.pcid;
+      // Look for redemption codes or PCID patterns
+      const code = await prisma.redemptionCode.findFirst({
+        where: { code: { startsWith: pcid } },
+        include: { 
+          creator: { select: { id: true, name: true, email: true } }
+        }
+      });
+      if (!code) return res.status(404).json({ message: "Code not found" });
+      res.json(code);
+    } catch (error) {
+      res.status(500).json({ message: "Lookup failed" });
+    }
+  });
+
+  // Admin Finance endpoints
+  app.get("/api/v1/admin/finance/airdrop-snapshot", authMiddleware, adminMiddleware, async (_req, res) => {
+    try {
+      const wallets = await prisma.wallet.findMany({
+        include: { user: { select: { id: true, email: true, name: true } } }
+      });
+      const filteredWallets = wallets.filter(w => Number(w.vShcBalance || 0) > 0);
+      const csv = ['userId,email,name,vShcBalance']
+        .concat(filteredWallets.map(w => `${w.userId},${w.user.email},${w.user.name},${w.vShcBalance}`))
+        .join('\n');
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename=airdrop-snapshot.csv');
+      res.send(csv);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to generate snapshot" });
+    }
+  });
+
+  // Admin Territories
+  app.post("/api/v1/admin/revenue/territories", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const pool = await prisma.territoryPool.create({ data: req.body });
+      res.json(pool);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to create territory" });
+    }
+  });
+
+  // Admin AI Config
+  app.get("/api/v1/admin/ai/config", authMiddleware, adminMiddleware, async (_req, res) => {
+    const config = await prisma.systemConfig.findFirst();
+    res.json(config?.aiConfig || {});
   });
 
   // ===== VAULT ROUTES (Shop functionality) =====

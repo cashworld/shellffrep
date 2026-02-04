@@ -67,6 +67,11 @@ export const adminService = {
     saveBarcodeConfig: (tiers: BarcodeTier[]) => apiClient.put('/admin/codes/config', { tiers }),
     invalidatePcidRange: (start: string, end: string) => apiClient.post('/admin/codes/invalidate-range', { start, end }),
 
+    // Vault Config
+    getVaultConfigs: () => apiClient.get<any[]>('/admin/vault/configs'),
+    updateVaultConfigs: (configs: any[]) => apiClient.put('/admin/vault/configs', configs),
+    addVaultConfig: (config: any) => apiClient.post('/admin/vault/configs', config),
+
     getPaymentProviders: () => apiClient.get<PaymentProvider[]>('/admin/payments/providers'),
     updatePaymentProviders: (providers: PaymentProvider[]) => apiClient.put('/admin/payments/providers', { providers }),
 

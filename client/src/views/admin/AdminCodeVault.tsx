@@ -5,17 +5,18 @@ import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { Modal } from '../../components/Modal';
 import { VaultConfig } from '../../types';
-import { Globe, Lock, Unlock, Percent, Plus } from 'lucide-react';
+import { Globe, Lock, Unlock, Plus, RefreshCw } from 'lucide-react';
+import { adminService } from '../../services/adminService';
 
-const STATIC_CONFIGS: VaultConfig[] = [
-    { country: 'GLOBAL', isEnabled: true, commissionPercent: 5, minPrice: 0.50, maxPrice: 50.00 },
-    { country: 'NG', isEnabled: true, commissionPercent: 3, minPrice: 500, maxPrice: 50000 },
-    { country: 'UK', isEnabled: false, commissionPercent: 4, minPrice: 0.8, maxPrice: 100 }
+const DEFAULT_CONFIGS: VaultConfig[] = [
+    { country: 'GLOBAL', isEnabled: true, commissionPercent: 5, minPrice: 0.50, maxPrice: 50.00 }
 ];
 
 export const AdminCodeVault: React.FC = () => {
-    const [configs, setConfigs] = useState<VaultConfig[]>(STATIC_CONFIGS);
+    const [configs, setConfigs] = useState<VaultConfig[]>(DEFAULT_CONFIGS);
     const [showAddModal, setShowAddModal] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
     const [newCountry, setNewCountry] = useState<Partial<VaultConfig>>({
         country: '',
         isEnabled: true,
@@ -24,21 +25,61 @@ export const AdminCodeVault: React.FC = () => {
         maxPrice: 100
     });
 
-    const handleSave = (config: VaultConfig) => {
-        alert(`Simulated update for ${config.country}`);
+    useEffect(() => {
+        loadConfigs();
+    }, []);
+
+    const loadConfigs = async () => {
+        setIsLoading(true);
+        try {
+            const data = await adminService.getVaultConfigs();
+            if (Array.isArray(data) && data.length > 0) {
+                setConfigs(data);
+            }
+        } catch (e) {
+            console.error("Failed to load vault configs");
+        } finally {
+            setIsLoading(false);
+        }
     };
 
-    const handleAddCountry = () => {
+    const handleSave = async (config: VaultConfig) => {
+        setIsSaving(true);
+        try {
+            await adminService.updateVaultConfigs(configs);
+            alert(`Updated ${config.country} configuration`);
+        } catch (e) {
+            alert("Failed to save configuration");
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    const handleAddCountry = async () => {
         if (!newCountry.country) return;
-        setConfigs([...configs, newCountry as VaultConfig]);
-        setShowAddModal(false);
-        setNewCountry({ country: '', isEnabled: true, commissionPercent: 5, minPrice: 1, maxPrice: 100 });
+        setIsSaving(true);
+        try {
+            const newConfigs = [...configs, newCountry as VaultConfig];
+            await adminService.updateVaultConfigs(newConfigs);
+            setConfigs(newConfigs);
+            setShowAddModal(false);
+            setNewCountry({ country: '', isEnabled: true, commissionPercent: 5, minPrice: 1, maxPrice: 100 });
+        } catch (e) {
+            alert("Failed to add region");
+        } finally {
+            setIsSaving(false);
+        }
     };
 
-    const toggleStatus = (index: number) => {
+    const toggleStatus = async (index: number) => {
         const newConfigs = [...configs];
         newConfigs[index].isEnabled = !newConfigs[index].isEnabled;
         setConfigs(newConfigs);
+        try {
+            await adminService.updateVaultConfigs(newConfigs);
+        } catch (e) {
+            console.error("Failed to toggle status");
+        }
     };
 
     const updateField = (index: number, field: keyof VaultConfig, value: any) => {
@@ -94,7 +135,7 @@ export const AdminCodeVault: React.FC = () => {
                                 onChange={e => updateField(idx, 'maxPrice', parseFloat(e.target.value))} 
                             />
                             <div className="flex items-end">
-                                <Button className="w-full" onClick={() => handleSave(config)} variant="secondary">Update Rules</Button>
+                                <Button className="w-full" onClick={() => handleSave(config)} variant="secondary" isLoading={isSaving}>Update Rules</Button>
                             </div>
                         </div>
                     </Card>
