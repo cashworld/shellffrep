@@ -149,6 +149,24 @@ export async function registerRoutes(
     res.json({ success: true });
   });
 
+  // POST /auth/change-password - Change user password
+  app.post("/api/v1/auth/change-password", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { currentPassword, newPassword } = req.body;
+    try {
+      const dbUser = await prisma.user.findUnique({ where: { id: user.id } });
+      if (!dbUser) return res.status(404).json({ message: "User not found" });
+      const validPassword = await bcrypt.compare(currentPassword, dbUser.password);
+      if (!validPassword) return res.status(400).json({ message: "Current password is incorrect" });
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+      await prisma.user.update({ where: { id: user.id }, data: { password: hashedPassword } });
+      res.json({ success: true, message: "Password changed successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to change password" });
+    }
+  });
+
   app.get("/api/v1/auth/profile", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
@@ -529,6 +547,295 @@ export async function registerRoutes(
     res.json(method);
   });
 
+  // PUT /wallet/payout-methods/:id - Update payout method
+  app.put("/api/v1/wallet/payout-methods/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { id } = req.params;
+    const { type, details, currency } = req.body;
+    try {
+      const method = await prisma.payoutMethod.findFirst({ where: { id, userId: user.id } });
+      if (!method) return res.status(404).json({ message: "Payout method not found" });
+      const updated = await prisma.payoutMethod.update({
+        where: { id },
+        data: { type, details, currency }
+      });
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update payout method" });
+    }
+  });
+
+  // DELETE /wallet/payout-methods/:id - Delete payout method
+  app.delete("/api/v1/wallet/payout-methods/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { id } = req.params;
+    try {
+      const method = await prisma.payoutMethod.findFirst({ where: { id, userId: user.id } });
+      if (!method) return res.status(404).json({ message: "Payout method not found" });
+      await prisma.payoutMethod.delete({ where: { id } });
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete payout method" });
+    }
+  });
+
+  // POST /wallet/deposit-address - Generate deposit address
+  app.post("/api/v1/wallet/deposit-address", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    try {
+      let wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) {
+        wallet = await prisma.wallet.create({ data: { userId: user.id } });
+      }
+      const address = `shellff_${user.id.substring(0, 8)}_${Date.now().toString(36)}`;
+      res.json({ address, network: "SOLANA", expiresAt: new Date(Date.now() + 30 * 60 * 1000) });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to generate deposit address" });
+    }
+  });
+
+  // POST /wallet/deposit - Record a deposit
+  app.post("/api/v1/wallet/deposit", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { amount, currency, paymentProvider, network } = req.body;
+    try {
+      let wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) {
+        wallet = await prisma.wallet.create({ data: { userId: user.id } });
+      }
+      const updateData: any = {};
+      if (currency === 'USD') {
+        updateData.purchasesBalance = { increment: parseFloat(amount) };
+      } else if (currency === 'SHC') {
+        updateData.shc = { increment: parseFloat(amount) };
+      } else if (currency === 'SOL') {
+        updateData.sol = { increment: parseFloat(amount) };
+      } else {
+        const localBalances = (wallet.localBalances as any) || {};
+        if (!localBalances[currency]) localBalances[currency] = { available: 0, locked: 0, purchases: 0 };
+        localBalances[currency].purchases += parseFloat(amount);
+        updateData.localBalances = localBalances;
+      }
+      const updatedWallet = await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
+      await prisma.transaction.create({
+        data: {
+          walletId: wallet.id,
+          type: 'DEPOSIT',
+          amount: parseFloat(amount),
+          currency,
+          status: 'COMPLETED',
+          description: `Deposit via ${paymentProvider || 'direct'}${network ? ` on ${network}` : ''}`
+        }
+      });
+      res.json({ success: true, wallet: updatedWallet });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to process deposit" });
+    }
+  });
+
+  // POST /wallet/withdraw - Process withdrawal
+  app.post("/api/v1/wallet/withdraw", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { amount, currency, payoutMethodId } = req.body;
+    try {
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const payoutMethod = await prisma.payoutMethod.findFirst({ where: { id: payoutMethodId, userId: user.id } });
+      if (!payoutMethod) return res.status(400).json({ message: "Payout method not found" });
+      let balance = 0;
+      if (currency === 'USD') balance = Number(wallet.fiat || 0);
+      else if (currency === 'SHC') balance = Number(wallet.shc || 0);
+      else if (currency === 'SOL') balance = Number(wallet.sol || 0);
+      if (balance < parseFloat(amount)) return res.status(400).json({ message: "Insufficient balance" });
+      const updateData: any = {};
+      if (currency === 'USD') updateData.fiat = { decrement: parseFloat(amount) };
+      else if (currency === 'SHC') updateData.shc = { decrement: parseFloat(amount) };
+      else if (currency === 'SOL') updateData.sol = { decrement: parseFloat(amount) };
+      await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
+      await prisma.transaction.create({
+        data: {
+          walletId: wallet.id,
+          type: 'WITHDRAWAL',
+          amount: parseFloat(amount),
+          currency,
+          status: 'PENDING',
+          description: `Withdrawal to ${payoutMethod.type}`
+        }
+      });
+      res.json({ success: true, message: "Withdrawal request submitted" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to process withdrawal" });
+    }
+  });
+
+  // POST /wallet/tip - Send a tip to another user
+  app.post("/api/v1/wallet/tip", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { targetUserId, amount, currency, postId } = req.body;
+    try {
+      if (targetUserId === user.id) return res.status(400).json({ message: "Cannot tip yourself" });
+      const senderWallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!senderWallet) return res.status(400).json({ message: "No wallet found" });
+      let balance = currency === 'SHC' ? Number(senderWallet.shc || 0) : Number(senderWallet.purchasesBalance || 0);
+      if (balance < parseFloat(amount)) return res.status(400).json({ message: "Insufficient balance" });
+      let recipientWallet = await prisma.wallet.findUnique({ where: { userId: targetUserId } });
+      if (!recipientWallet) {
+        recipientWallet = await prisma.wallet.create({ data: { userId: targetUserId } });
+      }
+      const deductField = currency === 'SHC' ? 'shc' : 'purchasesBalance';
+      const addField = currency === 'SHC' ? 'shc' : 'fiat';
+      await prisma.wallet.update({ where: { id: senderWallet.id }, data: { [deductField]: { decrement: parseFloat(amount) } } });
+      await prisma.wallet.update({ where: { id: recipientWallet.id }, data: { [addField]: { increment: parseFloat(amount) } } });
+      await prisma.transaction.create({
+        data: { walletId: senderWallet.id, type: 'TIP_OUT', amount: parseFloat(amount), currency, status: 'COMPLETED', description: `Tip to user${postId ? ` on post ${postId}` : ''}` }
+      });
+      await prisma.transaction.create({
+        data: { walletId: recipientWallet.id, type: 'TIP_IN', amount: parseFloat(amount), currency, status: 'COMPLETED', description: `Tip received` }
+      });
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to send tip" });
+    }
+  });
+
+  // POST /wallet/claim-shc - Claim mined SHC
+  app.post("/api/v1/wallet/claim-shc", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { amount } = req.body;
+    try {
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const vBalance = Number(wallet.vShcBalance || 0);
+      if (vBalance < parseFloat(amount)) return res.status(400).json({ message: "Insufficient vSHC balance" });
+      await prisma.wallet.update({
+        where: { id: wallet.id },
+        data: { vShcBalance: { decrement: parseFloat(amount) }, shc: { increment: parseFloat(amount) } }
+      });
+      await prisma.transaction.create({
+        data: { walletId: wallet.id, type: 'SHC_CLAIM', amount: parseFloat(amount), currency: 'SHC', status: 'COMPLETED', description: 'Claimed mined SHC' }
+      });
+      res.json({ success: true, claimed: amount });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to claim SHC" });
+    }
+  });
+
+  // POST /wallet/redeem - Redeem a voucher code
+  app.post("/api/v1/wallet/redeem", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { code } = req.body;
+    try {
+      const voucher = await prisma.redemptionCode.findFirst({ where: { code, status: 'ACTIVE' } });
+      if (!voucher) return res.status(400).json({ message: "Invalid or expired voucher code" });
+      let wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) {
+        wallet = await prisma.wallet.create({ data: { userId: user.id } });
+      }
+      const amount = Number(voucher.value || 0);
+      const currency = voucher.currency || 'USD';
+      const updateData: any = {};
+      if (currency === 'USD') updateData.purchasesBalance = { increment: amount };
+      else if (currency === 'SHC') updateData.shc = { increment: amount };
+      await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
+      await prisma.redemptionCode.update({ where: { id: voucher.id }, data: { status: 'REDEEMED', redeemedBy: user.id, redeemedAt: new Date() } });
+      await prisma.transaction.create({
+        data: { walletId: wallet.id, type: 'VOUCHER_REDEEM', amount, currency, status: 'COMPLETED', description: `Redeemed voucher ${code}` }
+      });
+      res.json({ success: true, amount, currency });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to redeem voucher" });
+    }
+  });
+
+  // POST /wallet/ticket/transfer - Transfer to tickets wallet
+  app.post("/api/v1/wallet/ticket/transfer", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { amount, currency } = req.body;
+    try {
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      let sourceBalance = currency === 'SHC' ? Number(wallet.shc || 0) : Number(wallet.purchasesBalance || 0);
+      if (sourceBalance < parseFloat(amount)) return res.status(400).json({ message: "Insufficient balance" });
+      const deductField = currency === 'SHC' ? 'shc' : 'purchasesBalance';
+      await prisma.wallet.update({
+        where: { id: wallet.id },
+        data: { [deductField]: { decrement: parseFloat(amount) }, ticketBalance: { increment: parseFloat(amount) } }
+      });
+      res.json({ success: true, transferred: amount });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to transfer to tickets" });
+    }
+  });
+
+  // POST /wallet/spend-virtual - Spend virtual SHC on perks
+  app.post("/api/v1/wallet/spend-virtual", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { actionId } = req.body;
+    try {
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const cost = 10;
+      if (Number(wallet.vShcBalance || 0) < cost) return res.status(400).json({ message: "Insufficient vSHC" });
+      await prisma.wallet.update({ where: { id: wallet.id }, data: { vShcBalance: { decrement: cost } } });
+      res.json({ success: true, spent: cost, action: actionId });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to spend virtual SHC" });
+    }
+  });
+
+  // POST /wallet/link - Link external wallet
+  app.post("/api/v1/wallet/link", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { publicKey, signature, message } = req.body;
+    try {
+      let wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) {
+        wallet = await prisma.wallet.create({ data: { userId: user.id } });
+      }
+      await prisma.wallet.update({
+        where: { id: wallet.id },
+        data: { externalWalletAddress: publicKey }
+      });
+      res.json({ success: true, linkedAddress: publicKey });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to link wallet" });
+    }
+  });
+
+  // POST /wallet/sweep-to-global - Sweep local balance to global
+  app.post("/api/v1/wallet/sweep-to-global", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { currency, amount } = req.body;
+    try {
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const localBalances = (wallet.localBalances as any) || {};
+      if (!localBalances[currency] || localBalances[currency].available < parseFloat(amount)) {
+        return res.status(400).json({ message: "Insufficient local balance" });
+      }
+      localBalances[currency].available -= parseFloat(amount);
+      await prisma.wallet.update({
+        where: { id: wallet.id },
+        data: { localBalances, fiat: { increment: parseFloat(amount) } }
+      });
+      res.json({ success: true, swept: amount, fromCurrency: currency });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to sweep to global" });
+    }
+  });
+
   // ===== STREAMING ROUTES =====
   app.post("/api/v1/stream/log", authMiddleware, async (req, res) => {
     const user = (req as any).user;
@@ -647,6 +954,44 @@ export async function registerRoutes(
       data: { views: { increment: 1 } }
     });
     res.json({ success: true });
+  });
+
+  // POST /social/like/:postId - Toggle like on a post
+  app.post("/api/v1/social/like/:postId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { postId } = req.params;
+    try {
+      const existing = await prisma.like.findFirst({ where: { userId: user.id, targetId: postId, type: 'POST' } });
+      if (existing) {
+        await prisma.like.delete({ where: { id: existing.id } });
+        await prisma.post.update({ where: { id: postId }, data: { likes: { decrement: 1 } } });
+        res.json({ liked: false });
+      } else {
+        await prisma.like.create({ data: { userId: user.id, targetId: postId, type: 'POST' } });
+        await prisma.post.update({ where: { id: postId }, data: { likes: { increment: 1 } } });
+        res.json({ liked: true });
+      }
+    } catch (error) {
+      res.status(500).json({ message: "Failed to toggle like" });
+    }
+  });
+
+  // POST /social/reply - Reply to a post
+  app.post("/api/v1/social/reply", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { postId, content } = req.body;
+    try {
+      const reply = await prisma.post.create({
+        data: { userId: user.id, content, type: 'REPLY', referenceId: postId },
+        include: { user: { select: { id: true, name: true, avatar: true } } }
+      });
+      await prisma.post.update({ where: { id: postId }, data: { replies: { increment: 1 } } });
+      res.json(reply);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to post reply" });
+    }
   });
 
   app.get("/api/v1/social/search", async (req, res) => {
@@ -1687,6 +2032,61 @@ export async function registerRoutes(
     res.json(listings);
   });
 
+  // POST /market/patronage/purchase - Purchase a patronage tier
+  app.post("/api/v1/market/patronage/purchase", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { tierId, recurring } = req.body;
+    try {
+      const tier = await prisma.patronageTier.findUnique({
+        where: { id: tierId },
+        include: { listing: { include: { creator: true } } }
+      });
+      if (!tier) return res.status(404).json({ message: "Tier not found" });
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const price = Number(tier.price);
+      const currency = tier.currency || 'USD';
+      let balance = 0;
+      if (currency === 'USD') balance = Number(wallet.purchasesBalance || 0);
+      else {
+        const localBal = (wallet.localBalances as any)?.[currency];
+        balance = localBal?.purchases || 0;
+      }
+      if (balance < price) return res.status(400).json({ message: "Insufficient balance" });
+      if (currency === 'USD') {
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { purchasesBalance: { decrement: price } } });
+      } else {
+        const localBalances = (wallet.localBalances as any) || {};
+        if (localBalances[currency]) localBalances[currency].purchases -= price;
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { localBalances } });
+      }
+      const durationDays = tier.durationDays || 30;
+      const startDate = new Date();
+      const endDate = new Date(startDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
+      const subscription = await prisma.patronageSubscription.create({
+        data: {
+          userId: user.id,
+          tierId: tier.id,
+          listingId: tier.listingId,
+          status: 'ACTIVE',
+          startDate,
+          endDate,
+          recurring: recurring || false,
+          amountPaid: price,
+          currency
+        }
+      });
+      await prisma.transaction.create({
+        data: { walletId: wallet.id, type: 'PATRONAGE_PURCHASE', amount: price, currency, status: 'COMPLETED', description: `Subscribed to ${tier.name}` }
+      });
+      res.json({ success: true, subscription });
+    } catch (error) {
+      console.error("Patronage purchase error:", error);
+      res.status(500).json({ message: "Failed to purchase patronage tier" });
+    }
+  });
+
   // Featured Patronage Listings for Discover Page (with territory filtering)
   app.get("/api/v1/patronage/featured", optionalAuthMiddleware, async (req, res) => {
     try {
@@ -1738,6 +2138,59 @@ export async function registerRoutes(
       include: { venture: { include: { creator: { select: { id: true, name: true, avatar: true } } } } }
     });
     res.json(keys);
+  });
+
+  // POST /market/ventures/purchase - Back a venture (buy nodes/keys)
+  app.post("/api/v1/market/ventures/purchase", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { ventureId, currency, fingerprint, quantity = 1 } = req.body;
+    try {
+      const venture = await prisma.venture.findUnique({ where: { id: ventureId } });
+      if (!venture) return res.status(404).json({ message: "Venture not found" });
+      if (venture.status !== 'FUNDING') return res.status(400).json({ message: "Venture is not accepting investments" });
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const price = Number(venture.nodePrice || 10) * quantity;
+      let balance = 0;
+      if (currency === 'USD') balance = Number(wallet.purchasesBalance || 0);
+      else if (currency === 'SHC') balance = Number(wallet.shc || 0);
+      else {
+        const localBal = (wallet.localBalances as any)?.[currency];
+        balance = localBal?.purchases || 0;
+      }
+      if (balance < price) return res.status(400).json({ message: "Insufficient balance" });
+      if (currency === 'USD') {
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { purchasesBalance: { decrement: price } } });
+      } else if (currency === 'SHC') {
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { shc: { decrement: price } } });
+      } else {
+        const localBalances = (wallet.localBalances as any) || {};
+        if (localBalances[currency]) localBalances[currency].purchases -= price;
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { localBalances } });
+      }
+      const key = await prisma.projectKey.create({
+        data: {
+          userId: user.id,
+          ventureId: venture.id,
+          quantity,
+          purchasePrice: price,
+          currency,
+          fingerprint
+        }
+      });
+      await prisma.venture.update({
+        where: { id: ventureId },
+        data: { nodesSold: { increment: quantity }, treasuryBalance: { increment: price } }
+      });
+      await prisma.transaction.create({
+        data: { walletId: wallet.id, type: 'VENTURE_INVESTMENT', amount: price, currency, status: 'COMPLETED', description: `Backed ${venture.title}` }
+      });
+      res.json({ success: true, key });
+    } catch (error) {
+      console.error("Venture purchase error:", error);
+      res.status(500).json({ message: "Failed to purchase venture nodes" });
+    }
   });
 
   app.get("/api/v1/market/ventures/managed", authMiddleware, async (req, res) => {
@@ -1885,6 +2338,35 @@ export async function registerRoutes(
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     // For now return user's inventory from JSON field
     res.json(user.inventory || []);
+  });
+
+  // POST /market/purchase - Purchase a market item
+  app.post("/api/v1/market/purchase", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { itemId, quantity = 1, currency = 'SHC' } = req.body;
+    try {
+      const item = await prisma.marketItem.findUnique({ where: { id: itemId } });
+      if (!item) return res.status(404).json({ message: "Item not found" });
+      if (!item.isActive) return res.status(400).json({ message: "Item is not available" });
+      const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
+      if (!wallet) return res.status(400).json({ message: "No wallet found" });
+      const price = Number(item.price) * quantity;
+      let balance = currency === 'SHC' ? Number(wallet.shc || 0) : Number(wallet.purchasesBalance || 0);
+      if (balance < price) return res.status(400).json({ message: "Insufficient balance" });
+      const deductField = currency === 'SHC' ? 'shc' : 'purchasesBalance';
+      await prisma.wallet.update({ where: { id: wallet.id }, data: { [deductField]: { decrement: price } } });
+      const userRecord = await prisma.user.findUnique({ where: { id: user.id } });
+      const inventory = (userRecord?.inventory as any[]) || [];
+      inventory.push({ itemId, quantity, purchasedAt: new Date() });
+      await prisma.user.update({ where: { id: user.id }, data: { inventory } });
+      await prisma.transaction.create({
+        data: { walletId: wallet.id, type: 'MARKET_PURCHASE', amount: price, currency, status: 'COMPLETED', description: `Purchased ${item.name}` }
+      });
+      res.json({ success: true, item });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to purchase item" });
+    }
   });
 
   app.get("/api/v1/admin/market/revenue", authMiddleware, async (req, res) => {
@@ -2167,7 +2649,7 @@ export async function registerRoutes(
         
         // Check shop balance
         const wallet = await tx.wallet.findUnique({ where: { userId: user.id } });
-        const balance = wallet ? parseFloat(wallet.fiatBalance.toString()) : 0;
+        const balance = wallet ? parseFloat(wallet.fiat.toString()) : 0;
         
         if (balance < totalPrice) {
           throw new Error("Insufficient balance");
@@ -2177,7 +2659,7 @@ export async function registerRoutes(
         if (wallet) {
           await tx.wallet.update({
             where: { id: wallet.id },
-            data: { fiatBalance: { decrement: totalPrice } }
+            data: { fiat: { decrement: totalPrice } }
           });
         }
 
@@ -2312,6 +2794,69 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Vault config update error:", error);
       res.status(500).json({ message: "Failed to update config" });
+    }
+  });
+
+  // ===== CREATOR CONTENT ROUTES =====
+  // GET /content/my-releases - Get creator's own content
+  app.get("/api/v1/content/my-releases", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    try {
+      const albums = await prisma.album.findMany({
+        where: { creatorId: user.id },
+        include: { tracks: true },
+        orderBy: { createdAt: "desc" }
+      });
+      res.json(albums);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch releases" });
+    }
+  });
+
+  // GET /content/stats/codes - Get code redemption stats for creator
+  app.get("/api/v1/content/stats/codes", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    try {
+      const codes = await prisma.redemptionCode.findMany({
+        where: { creatorId: user.id },
+        orderBy: { createdAt: "desc" }
+      });
+      const total = codes.length;
+      const redeemed = codes.filter(c => c.status === 'REDEEMED').length;
+      const active = codes.filter(c => c.status === 'ACTIVE').length;
+      res.json({ total, redeemed, active, codes: codes.slice(0, 100) });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch code stats" });
+    }
+  });
+
+  // POST /content/redeem - Redeem a content access code
+  app.post("/api/v1/content/redeem", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { code } = req.body;
+    try {
+      const redemptionCode = await prisma.redemptionCode.findFirst({
+        where: { code, status: 'ACTIVE' }
+      });
+      if (!redemptionCode) return res.status(400).json({ message: "Invalid or expired code" });
+      await prisma.redemptionCode.update({
+        where: { id: redemptionCode.id },
+        data: { status: 'REDEEMED', redeemedBy: user.id, redeemedAt: new Date() }
+      });
+      if (redemptionCode.albumId) {
+        const userRecord = await prisma.user.findUnique({ where: { id: user.id } });
+        const collection = (userRecord?.collection as string[]) || [];
+        if (!collection.includes(redemptionCode.albumId)) {
+          collection.push(redemptionCode.albumId);
+          await prisma.user.update({ where: { id: user.id }, data: { collection } });
+        }
+      }
+      res.json({ success: true, albumId: redemptionCode.albumId });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to redeem code" });
     }
   });
 
@@ -2545,8 +3090,8 @@ export async function registerRoutes(
           const payout = perKeyPayout * key.quantity;
           await tx.wallet.upsert({
             where: { userId: key.userId },
-            update: { fiatBalance: { increment: payout } },
-            create: { userId: key.userId, fiatBalance: payout, vShcBalance: 0, shcBalance: 0, lockedShc: 0 }
+            update: { fiat: { increment: payout } },
+            create: { userId: key.userId, fiat: payout, vShcBalance: 0, shc: 0, lockedShc: 0 }
           });
         }
 

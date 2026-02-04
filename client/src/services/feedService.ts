@@ -76,20 +76,48 @@ export const feedService = {
     },
 
     followUser: async (targetId: string): Promise<boolean> => {
-        const ids = feedService.getFollowedIds();
-        if (!ids.includes(targetId)) {
-            ids.push(targetId);
-            localStorage.setItem(FOLLOWING_KEY, JSON.stringify(ids));
-            // In real app: await apiClient.post(`/social/follow/${targetId}`);
+        try {
+            await apiClient.post(`/social/follow/${targetId}`, {});
+            const ids = feedService.getFollowedIds();
+            if (!ids.includes(targetId)) {
+                ids.push(targetId);
+                localStorage.setItem(FOLLOWING_KEY, JSON.stringify(ids));
+            }
+            return true;
+        } catch (e) {
+            console.error("Failed to follow user", e);
+            return false;
         }
-        return true;
     },
 
     unfollowUser: async (targetId: string): Promise<boolean> => {
-        let ids = feedService.getFollowedIds();
-        ids = ids.filter(id => id !== targetId);
-        localStorage.setItem(FOLLOWING_KEY, JSON.stringify(ids));
-        // In real app: await apiClient.delete(`/social/follow/${targetId}`);
-        return true;
+        try {
+            await apiClient.delete(`/social/follow/${targetId}`);
+            let ids = feedService.getFollowedIds();
+            ids = ids.filter(id => id !== targetId);
+            localStorage.setItem(FOLLOWING_KEY, JSON.stringify(ids));
+            return true;
+        } catch (e) {
+            console.error("Failed to unfollow user", e);
+            return false;
+        }
+    },
+
+    toggleLike: async (postId: string): Promise<{ liked: boolean }> => {
+        try {
+            return await apiClient.post<{ liked: boolean }>(`/social/like/${postId}`, {});
+        } catch (e) {
+            console.error("Failed to toggle like", e);
+            return { liked: false };
+        }
+    },
+
+    reply: async (postId: string, content: string): Promise<Activity | null> => {
+        try {
+            return await apiClient.post<Activity>('/social/reply', { postId, content });
+        } catch (e) {
+            console.error("Failed to post reply", e);
+            return null;
+        }
     }
 };

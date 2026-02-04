@@ -5,7 +5,7 @@ import { User, AdminDashboardStats, FeatureFlags, Playlist, WalletBalance } from
 
 // Environment variable for API URL (defaults to same-origin for Replit)
 export const API_BASE_URL = import.meta.env?.VITE_API_URL || '/api/v1';
-const USE_MOCK = import.meta.env?.VITE_USE_MOCK !== 'false'; // Default to TRUE for preview/demo
+const USE_MOCK = import.meta.env?.VITE_USE_MOCK === 'true'; // Default to FALSE for production backend
 
 // --- MOCK STATE PERSISTENCE ---
 const getStorage = (key: string, def: any) => {
