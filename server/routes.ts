@@ -929,17 +929,23 @@ export async function registerRoutes(
     const { items } = req.body;
     if (!Array.isArray(items)) return res.status(400).json({ message: "Items array required" });
     
-    // Delete existing items
+    // Delete existing items (allows clearing all items)
     await prisma.segmentItem.deleteMany({ where: { segmentId: req.params.id } });
     
-    // Create new items
+    // Create new items - validate each has either trackId or albumId
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      const trackId = item.trackId || null;
+      const albumId = item.albumId || null;
+      
+      // Skip items that have neither trackId nor albumId
+      if (!trackId && !albumId) continue;
+      
       await prisma.segmentItem.create({
         data: {
           segmentId: req.params.id,
-          trackId: item.trackId || null,
-          albumId: item.albumId || item.id || null,
+          trackId,
+          albumId,
           order: i,
         },
       });

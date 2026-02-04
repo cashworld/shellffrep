@@ -192,9 +192,14 @@ export const AdminStorefront: React.FC<AdminStorefrontProps> = ({ heroSlides, se
                 segmentId = newSegment.id;
             }
             
-            // Sync items if any
-            if (segmentId && editingSegment.items?.length) {
-                await adminService.syncSegmentItems(segmentId, editingSegment.items);
+            // Always sync items (even empty array to clear items)
+            if (segmentId) {
+                const itemsToSync = (editingSegment.items || []).map(item => ({
+                    trackId: item.trackId || (item.type === 'MUSIC' && !item.tracks ? item.id : null),
+                    albumId: item.albumId || (item.type !== 'MUSIC' || item.tracks ? item.id : null),
+                    type: item.type
+                }));
+                await adminService.syncSegmentItems(segmentId, itemsToSync);
             }
             
             onNotify('success', 'Segment configuration synced.');
