@@ -154,13 +154,26 @@ export async function registerRoutes(
   });
 
   // ===== OTP / 2FA ROUTES =====
+  // OTP Request - works for both login (existing users) and signup (new users)
   app.post("/api/v1/auth/otp/request", async (req, res) => {
     try {
-      const { email } = req.body;
+      const { email, purpose } = req.body;
       if (!email) return res.status(400).json({ message: "Email required" });
       
+      // For login OTP, user must exist. For signup OTP, user must NOT exist.
       const user = await prisma.user.findUnique({ where: { email } });
-      if (!user) return res.status(404).json({ message: "User not found" });
+      
+      if (purpose === 'signup') {
+        // For signup, email should not already be registered
+        if (user) {
+          return res.status(400).json({ message: "Email already registered. Please log in." });
+        }
+      } else {
+        // For login/password reset, user must exist
+        if (!user) {
+          return res.status(404).json({ message: "User not found" });
+        }
+      }
       
       const code = generateOtp();
       const expires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
@@ -169,7 +182,10 @@ export async function registerRoutes(
       
       // Try to send email if configured
       if (sendEmail) {
-        await sendEmail(email, "Your Shellff Verification Code", `
+        const subject = purpose === 'signup' 
+          ? "Complete Your Shellff Registration"
+          : "Your Shellff Verification Code";
+        await sendEmail(email, subject, `
           <h2>Your verification code is: <strong>${code}</strong></h2>
           <p>This code expires in 10 minutes.</p>
           <p>If you didn't request this code, please ignore this email.</p>
@@ -817,6 +833,115 @@ export async function registerRoutes(
       data: { status: "REJECTED" }
     });
     res.json(album);
+  });
+
+  // ===== ADMIN STOREFRONT SEGMENT ROUTES =====
+  app.get("/api/v1/admin/storefront/segments", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const segments = await prisma.segment.findMany({ orderBy: { order: "asc" } });
+    res.json(segments);
+  });
+
+  app.post("/api/v1/admin/storefront/segment", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      const { title, type, placement, layout, isActive, order, isRandom, isAiCurated, targetRegions } = req.body;
+      if (!title) {
+        return res.status(400).json({ message: "Title is required" });
+      }
+      const segment = await prisma.segment.create({
+        data: {
+          title,
+          type: type || "MIX",
+          placement: placement || "DASHBOARD",
+          layout: layout || "carousel",
+          isActive: isActive !== false,
+          order: order || 0,
+          isRandom: isRandom || false,
+          isAiCurated: isAiCurated || false,
+          targetRegions: targetRegions || null
+        }
+      });
+      res.json(segment);
+    } catch (error: any) {
+      console.error("[Admin] Segment create error:", error);
+      res.status(400).json({ message: error.message || "Failed to create segment" });
+    }
+  });
+
+  app.put("/api/v1/admin/storefront/segment/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      const { title, type, placement, layout, isActive, order, isRandom, isAiCurated, targetRegions } = req.body;
+      const segment = await prisma.segment.update({
+        where: { id: req.params.id },
+        data: { title, type, placement, layout, isActive, order, isRandom, isAiCurated, targetRegions }
+      });
+      res.json(segment);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to update segment" });
+    }
+  });
+
+  app.delete("/api/v1/admin/storefront/segment/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      await prisma.segment.delete({ where: { id: req.params.id } });
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to delete segment" });
+    }
+  });
+
+  // Admin Hero Slides CRUD
+  app.get("/api/v1/admin/storefront/hero", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const slides = await prisma.heroSlide.findMany({ orderBy: { order: "asc" } });
+    res.json(slides);
+  });
+
+  app.post("/api/v1/admin/storefront/hero", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      const { title, subtitle, imageUrl, linkType, linkId, ctaText, isActive, order } = req.body;
+      const slide = await prisma.heroSlide.create({
+        data: { title, subtitle, imageUrl, linkType, linkId, ctaText, isActive: isActive !== false, order: order || 0 }
+      });
+      res.json(slide);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to create hero slide" });
+    }
+  });
+
+  app.put("/api/v1/admin/storefront/hero/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      const slide = await prisma.heroSlide.update({
+        where: { id: req.params.id },
+        data: req.body
+      });
+      res.json(slide);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to update hero slide" });
+    }
+  });
+
+  app.delete("/api/v1/admin/storefront/hero/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    try {
+      await prisma.heroSlide.delete({ where: { id: req.params.id } });
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message || "Failed to delete hero slide" });
+    }
   });
 
   app.get("/api/v1/admin/ads/pending", authMiddleware, async (req, res) => {

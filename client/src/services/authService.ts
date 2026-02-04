@@ -25,8 +25,8 @@ export const authService = {
     return null;
   },
 
-  sendOtp: async (email: string): Promise<string> => {
-    await apiClient.post('/auth/otp/request', { email });
+  sendOtp: async (email: string, purpose: 'login' | 'signup' = 'login'): Promise<string> => {
+    await apiClient.post('/auth/otp/request', { email, purpose });
     return 'Code sent to email';
   },
 
