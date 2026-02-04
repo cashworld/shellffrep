@@ -81,6 +81,13 @@ export default {
           busy: "rgb(239 68 68)",
           offline: "rgb(156 163 175)",
         },
+        // Shellff brand colors
+        "shellff-purple": "#9B5DE5",
+        "shellff-teal": "#00F5D4",
+        "shellff-dark": "#121212",
+        "shellff-surface": "#1E1E1E",
+        "shellff-gray": "#2A2A2A",
+        "shellff-neutral": "#888888",
       },
       fontFamily: {
         sans: ["var(--font-sans)"],
