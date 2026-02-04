@@ -1,10 +1,10 @@
 
-import React, { useRef } from 'react';
-import { Track, Album, Artist, TaxonomyNode } from '../../types';
+import React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { AlbumCard } from '../AlbumCard';
 import { ArtistCard } from '../ArtistCard';
 import { WorldTile } from '../discover/WorldTile';
+import { HorizontalScrollSegment } from '../HorizontalScrollSegment';
 
 interface ContentRailProps {
     title: string;
@@ -19,8 +19,6 @@ interface ContentRailProps {
 export const ContentRail: React.FC<ContentRailProps> = ({ 
     title, items, type, onAction, onViewAll, currentTrackId, isPlaying 
 }) => {
-    const scrollRef = useRef<HTMLDivElement>(null);
-
     if (!items || items.length === 0) return null;
 
     return (
@@ -28,16 +26,17 @@ export const ContentRail: React.FC<ContentRailProps> = ({
             <div className="flex justify-between items-end mb-5 px-1">
                 <h3 className="text-xl font-bold text-white tracking-tight">{title}</h3>
                 {onViewAll && (
-                    <button onClick={onViewAll} className="text-xs font-bold text-shellff-neutral hover:text-white uppercase tracking-wider flex items-center gap-1">
+                    <button 
+                        onClick={onViewAll} 
+                        className="text-xs font-bold text-shellff-teal hover:text-white uppercase tracking-wider flex items-center gap-1 transition-colors"
+                        data-testid={`link-see-all-${title?.toLowerCase().replace(/\s+/g, '-') || 'content'}`}
+                    >
                         See All <ChevronRight size={12}/>
                     </button>
                 )}
             </div>
 
-            <div 
-                ref={scrollRef}
-                className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide snap-x snap-mandatory"
-            >
+            <HorizontalScrollSegment>
                 {items.map((item, idx) => (
                     <div key={item.id || idx} className="snap-start shrink-0">
                         {type === 'ALBUM' && (
@@ -74,7 +73,7 @@ export const ContentRail: React.FC<ContentRailProps> = ({
                         )}
                     </div>
                 ))}
-            </div>
+            </HorizontalScrollSegment>
         </section>
     );
 };

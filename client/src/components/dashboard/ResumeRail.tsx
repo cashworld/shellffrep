@@ -1,32 +1,40 @@
 
-import React, { useRef } from 'react';
+import React from 'react';
 import { Track } from '../../types';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, ChevronRight } from 'lucide-react';
 import { playerService } from '../../services/playerService';
+import { HorizontalScrollSegment } from '../HorizontalScrollSegment';
 
 interface ResumeRailProps {
     tracks: Track[];
     onPlay: (track: Track, queue: Track[]) => void;
     currentTrackId?: string;
     isPlaying: boolean;
+    onViewAll?: () => void;
 }
 
-export const ResumeRail: React.FC<ResumeRailProps> = ({ tracks, onPlay, currentTrackId, isPlaying }) => {
-    const scrollRef = useRef<HTMLDivElement>(null);
+export const ResumeRail: React.FC<ResumeRailProps> = ({ tracks, onPlay, currentTrackId, isPlaying, onViewAll }) => {
     const progressMap = playerService.getAllProgress();
-
-    // Filter tracks that actually have progress
-    const activeResumes = tracks.filter(t => progressMap[t.id]).slice(0, 6);
+    const activeResumes = tracks.filter(t => progressMap[t.id]).slice(0, 10);
 
     if (activeResumes.length === 0) return null;
 
     return (
         <section className="mb-10 animate-fade-in">
-            <h3 className="text-lg font-bold text-white mb-4 px-1">Continue Listening</h3>
-            <div 
-                ref={scrollRef}
-                className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide snap-x snap-mandatory"
-            >
+            <div className="flex justify-between items-end mb-4 px-1">
+                <h3 className="text-lg font-bold text-white">Continue Listening</h3>
+                {onViewAll && (
+                    <button 
+                        onClick={onViewAll} 
+                        className="text-xs font-bold text-shellff-teal hover:text-white uppercase tracking-wider flex items-center gap-1 transition-colors"
+                        data-testid="link-see-all-continue-listening"
+                    >
+                        See All <ChevronRight size={12}/>
+                    </button>
+                )}
+            </div>
+
+            <HorizontalScrollSegment>
                 {activeResumes.map(track => {
                     const prog = progressMap[track.id];
                     const percent = prog ? (prog.currentTime / prog.duration) * 100 : 0;
@@ -53,14 +61,13 @@ export const ResumeRail: React.FC<ResumeRailProps> = ({ tracks, onPlay, currentT
                                 </div>
                             </div>
                             
-                            {/* Progress Bar */}
                             <div className="mt-3 h-1 bg-white/10 rounded-full overflow-hidden">
                                 <div className="h-full bg-shellff-purple rounded-full" style={{ width: `${percent}%` }}></div>
                             </div>
                         </div>
                     );
                 })}
-            </div>
+            </HorizontalScrollSegment>
         </section>
     );
 };

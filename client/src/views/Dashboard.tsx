@@ -194,24 +194,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onPlay, onViewAlbum, curre
                       </div>
                   </section>
               ) : (
-                  <>
-                      <SegmentCarousel 
+                  <SegmentCarousel 
                           title={segment.title}
                           items={segment.items}
                           type={segment.type}
                           isRandom={segment.isRandom}
                           onPlay={onPlay}
                           onViewAlbum={onViewAlbum}
+                          onViewAll={() => onNavigate('section_detail', { segmentId: segment.id })}
                           currentTrack={currentTrack}
                           isPlaying={isPlaying}
                       />
-                      <button 
-                          className="absolute top-2 right-2 text-sm text-shellff-teal hover:text-white font-medium transition-colors z-20"
-                          onClick={() => onNavigate('section_detail', { segmentId: segment.id })}
-                      >
-                          See all
-                      </button>
-                  </>
               )}
           </div>
       ))}

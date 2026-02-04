@@ -4,9 +4,10 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 interface HorizontalScrollSegmentProps {
   children: React.ReactNode;
   className?: string;
+  scrollStep?: number;
 }
 
-export const HorizontalScrollSegment: React.FC<HorizontalScrollSegmentProps> = ({ children, className = '' }) => {
+export const HorizontalScrollSegment: React.FC<HorizontalScrollSegmentProps> = ({ children, className = '', scrollStep = 280 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -33,8 +34,7 @@ export const HorizontalScrollSegment: React.FC<HorizontalScrollSegmentProps> = (
 
   const scroll = (direction: 'left' | 'right') => {
     if (!scrollRef.current) return;
-    const cardWidth = 280;
-    const scrollAmount = direction === 'left' ? -cardWidth : cardWidth;
+    const scrollAmount = direction === 'left' ? -scrollStep : scrollStep;
     scrollRef.current.scrollBy({ left: scrollAmount, behavior: 'smooth' });
   };
 

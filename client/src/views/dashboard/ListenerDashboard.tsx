@@ -81,7 +81,8 @@ export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({
                     tracks={history} 
                     onPlay={onPlay} 
                     currentTrackId={currentTrack?.id} 
-                    isPlaying={!!isPlaying} 
+                    isPlaying={!!isPlaying}
+                    onViewAll={() => onNavigate('library')}
                 />
 
                 {/* Live & Upcoming Events */}
@@ -128,6 +129,7 @@ export const ListenerDashboard: React.FC<ListenerDashboardProps> = ({
                             items={items} 
                             type={segmentType}
                             onAction={(item) => onViewAlbum(item)}
+                            onViewAll={() => onNavigate('section_detail', { segmentId: segment.id })}
                             currentTrackId={currentTrack?.id}
                             isPlaying={!!isPlaying}
                         />
