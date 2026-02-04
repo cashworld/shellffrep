@@ -125,33 +125,15 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
     try {
       const isValid = await authService.verifyOtp(email, otp);
       if (isValid) {
-        // Finalize login with verified user object from Step 1 or Demo DB fallback
-        const demoUser = DEMO_USERS.find(u => u.email === email);
-        
-        if (demoUser) {
-             // Simulate login API call which sets cookie in real world or mock state
-             await authService.login(email, 'mock-pass'); 
-             onLogin({ ...demoUser, isAuthenticated: true } as any);
-        } else if (verifiedUser) {
-            await authService.login(email, password);
-            onLogin({ ...verifiedUser, isAuthenticated: true });
+        // OTP verified - now complete login with password
+        const loggedInUser = await authService.login(email, password);
+        if (loggedInUser) {
+          onLogin({ ...loggedInUser, isAuthenticated: true });
         } else {
-            // Generic fallback if user not in demo list and not returned by validate
-            const finalName = email.split('@')[0];
-            const newUser = {
-                id: `u-${Date.now()}`,
-                name: finalName,
-                email: email,
-                role: 'listener', // Default role if unknown
-                availableRoles: ['listener'],
-                avatar: `https://ui-avatars.com/api/?name=${finalName}&background=random`,
-                isAuthenticated: true
-            };
-            // In a real scenario, this would be a registration or login call
-            onLogin(newUser as any);
+          setError('Login failed after OTP verification.');
         }
       } else {
-        setError('Invalid OTP code. Try 123456.');
+        setError('Invalid verification code. Please try again.');
       }
     } catch (err) {
       setError('Verification failed.');
