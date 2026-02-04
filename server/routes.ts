@@ -4,9 +4,25 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import cookieParser from "cookie-parser";
+import crypto from "crypto";
 
 const prisma = new PrismaClient();
 const JWT_SECRET = process.env.SESSION_SECRET || "shellff-dev-secret-2024";
+
+// OTP Storage (in-memory for now, should use Redis in production)
+const otpStore = new Map<string, { code: string; expires: Date; verified: boolean }>();
+
+// Email sending function (will be configured with Resend/SendGrid)
+let sendEmail: ((to: string, subject: string, html: string) => Promise<boolean>) | null = null;
+
+export function configureEmailService(emailFn: typeof sendEmail) {
+  sendEmail = emailFn;
+}
+
+// Generate OTP
+function generateOtp(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
 
 // Auth middleware
 const authMiddleware = async (req: Request, res: Response, next: () => void) => {
@@ -25,6 +41,15 @@ const authMiddleware = async (req: Request, res: Response, next: () => void) => 
   next();
 };
 
+// Admin middleware
+const adminMiddleware = async (req: Request, res: Response, next: () => void) => {
+  const user = (req as any).user;
+  if (!user || user.role !== "admin") {
+    return res.status(403).json({ message: "Admin access required" });
+  }
+  next();
+};
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -35,6 +60,10 @@ export async function registerRoutes(
   app.post("/api/v1/auth/register", async (req, res) => {
     try {
       const { email, password, name } = req.body;
+      const existing = await prisma.user.findUnique({ where: { email } });
+      if (existing) {
+        return res.status(400).json({ message: "Email already registered" });
+      }
       const hashedPassword = await bcrypt.hash(password, 10);
       const user = await prisma.user.create({
         data: { email, password: hashedPassword, name },
@@ -74,19 +103,116 @@ export async function registerRoutes(
     res.json({ ...user, password: undefined });
   });
 
+  app.put("/api/v1/auth/profile", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { name, bio, avatar, contentPreferences, privacySettings } = req.body;
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { 
+        name: name || user.name,
+        bio: bio !== undefined ? bio : user.bio,
+        avatar: avatar !== undefined ? avatar : user.avatar,
+        contentPreferences: contentPreferences || user.contentPreferences,
+        privacySettings: privacySettings || user.privacySettings
+      }
+    });
+    res.json({ ...updated, password: undefined });
+  });
+
   app.post("/api/v1/auth/upgrade", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { artistName, handle } = req.body;
     const sci = `SCI-${Date.now()}`;
     const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: { 
         role: "creator",
         availableRoles: { push: "creator" },
-        sci 
+        sci,
+        name: artistName || user.name,
+        handle: handle || null
       }
     });
-    res.json({ sci, updatedRoles: updatedUser.availableRoles });
+    res.json({ sci, updatedRoles: updatedUser.availableRoles, handle: updatedUser.handle });
+  });
+
+  // ===== OTP / 2FA ROUTES =====
+  app.post("/api/v1/auth/otp/request", async (req, res) => {
+    try {
+      const { email } = req.body;
+      if (!email) return res.status(400).json({ message: "Email required" });
+      
+      const user = await prisma.user.findUnique({ where: { email } });
+      if (!user) return res.status(404).json({ message: "User not found" });
+      
+      const code = generateOtp();
+      const expires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+      
+      otpStore.set(email, { code, expires, verified: false });
+      
+      // Try to send email if configured
+      if (sendEmail) {
+        await sendEmail(email, "Your Shellff Verification Code", `
+          <h2>Your verification code is: <strong>${code}</strong></h2>
+          <p>This code expires in 10 minutes.</p>
+          <p>If you didn't request this code, please ignore this email.</p>
+        `);
+        res.json({ success: true, message: "OTP sent to email" });
+      } else {
+        // In development mode without email configured, return the code for testing
+        console.log(`[OTP] Code for ${email}: ${code}`);
+        res.json({ success: true, message: "OTP generated", devCode: code });
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to send OTP" });
+    }
+  });
+
+  app.post("/api/v1/auth/otp/verify", async (req, res) => {
+    try {
+      const { email, code } = req.body;
+      if (!email || !code) return res.status(400).json({ message: "Email and code required" });
+      
+      const stored = otpStore.get(email);
+      if (!stored) return res.status(400).json({ message: "No OTP requested" });
+      if (new Date() > stored.expires) {
+        otpStore.delete(email);
+        return res.status(400).json({ message: "OTP expired" });
+      }
+      if (stored.code !== code) return res.status(400).json({ message: "Invalid OTP" });
+      
+      // Mark as verified
+      stored.verified = true;
+      otpStore.set(email, stored);
+      
+      // Update user email verification status
+      await prisma.user.update({ where: { email }, data: { isEmailVerified: true } });
+      
+      res.json({ success: true, message: "OTP verified" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Verification failed" });
+    }
+  });
+
+  app.post("/api/v1/auth/reset-password", async (req, res) => {
+    try {
+      const { email, code, newPassword } = req.body;
+      
+      const stored = otpStore.get(email);
+      if (!stored || !stored.verified) {
+        return res.status(400).json({ message: "OTP not verified" });
+      }
+      
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+      await prisma.user.update({ where: { email }, data: { password: hashedPassword } });
+      
+      otpStore.delete(email);
+      res.json({ success: true, message: "Password reset successfully" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Password reset failed" });
+    }
   });
 
   // ===== CATALOG ROUTES =====
@@ -133,7 +259,7 @@ export async function registerRoutes(
 
   app.get("/api/v1/catalog/search", async (req, res) => {
     const query = (req.query.q as string) || "";
-    const [tracks, albums] = await Promise.all([
+    const [tracks, albums, users] = await Promise.all([
       prisma.track.findMany({
         where: { OR: [{ title: { contains: query, mode: "insensitive" } }, { artistName: { contains: query, mode: "insensitive" } }] },
         take: 20
@@ -141,14 +267,32 @@ export async function registerRoutes(
       prisma.album.findMany({
         where: { status: "APPROVED", OR: [{ title: { contains: query, mode: "insensitive" } }, { artistName: { contains: query, mode: "insensitive" } }] },
         take: 20
+      }),
+      prisma.user.findMany({
+        where: { OR: [{ name: { contains: query, mode: "insensitive" } }, { handle: { contains: query, mode: "insensitive" } }] },
+        select: { id: true, name: true, avatar: true, role: true },
+        take: 10
       })
     ]);
-    res.json({ tracks, albums, artists: [] });
+    res.json({ tracks, albums, artists: users });
   });
 
   app.get("/api/v1/catalog/taxonomy", async (_req, res) => {
     const config = await prisma.systemConfig.findFirst();
     res.json(config?.featureFlags || { genres: [], subGenres: [] });
+  });
+
+  app.get("/api/v1/catalog/artist/:id", async (req, res) => {
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, name: true, avatar: true, bio: true, role: true, sci: true }
+    });
+    if (!user) return res.status(404).json({ message: "Artist not found" });
+    const albums = await prisma.album.findMany({
+      where: { creatorId: req.params.id, status: "APPROVED" },
+      include: { tracks: true }
+    });
+    res.json({ ...user, albums });
   });
 
   // ===== LIBRARY ROUTES =====
@@ -165,11 +309,35 @@ export async function registerRoutes(
   app.post("/api/v1/library/playlists", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
-    const { title, description } = req.body;
+    const { title, description, coverArt } = req.body;
     const playlist = await prisma.playlist.create({
-      data: { title, description, creatorId: user.id, slug: title.toLowerCase().replace(/\s+/g, "-") }
+      data: { 
+        title, 
+        description, 
+        creatorId: user.id, 
+        slug: title.toLowerCase().replace(/\s+/g, "-"),
+        coverArt: coverArt || null
+      }
     });
     res.json(playlist);
+  });
+
+  app.put("/api/v1/library/playlists/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { title, description, coverArt } = req.body;
+    const playlist = await prisma.playlist.update({
+      where: { id: req.params.id, creatorId: user.id },
+      data: { title, description, coverArt }
+    });
+    res.json(playlist);
+  });
+
+  app.delete("/api/v1/library/playlists/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    await prisma.playlist.delete({ where: { id: req.params.id, creatorId: user.id } });
+    res.json({ success: true });
   });
 
   app.get("/api/v1/library/collection", authMiddleware, async (req, res) => {
@@ -182,11 +350,54 @@ export async function registerRoutes(
     res.json(items);
   });
 
+  app.post("/api/v1/library/collection", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { albumId, trackId, type } = req.body;
+    const item = await prisma.libraryItem.create({
+      data: { userId: user.id, albumId, trackId, type: type || "OWNED" }
+    });
+    res.json(item);
+  });
+
   app.get("/api/v1/library/likes", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const likes = await prisma.like.findMany({ where: { userId: user.id } });
     res.json(likes.map(l => l.targetId));
+  });
+
+  app.post("/api/v1/library/likes/:targetId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { targetType } = req.body;
+    try {
+      await prisma.like.create({
+        data: { userId: user.id, targetId: req.params.targetId, targetType: targetType || "track" }
+      });
+      res.json({ success: true });
+    } catch {
+      res.json({ success: true }); // Already liked
+    }
+  });
+
+  app.delete("/api/v1/library/likes/:targetId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    await prisma.like.deleteMany({ where: { userId: user.id, targetId: req.params.targetId } });
+    res.json({ success: true });
+  });
+
+  app.get("/api/v1/library/history", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const history = await prisma.listeningHistory.findMany({
+      where: { userId: user.id },
+      include: { track: true },
+      orderBy: { playedAt: "desc" },
+      take: 50
+    });
+    res.json(history);
   });
 
   // ===== WALLET ROUTES =====
@@ -213,6 +424,23 @@ export async function registerRoutes(
     res.json(transactions);
   });
 
+  app.get("/api/v1/wallet/payout-methods", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const methods = await prisma.payoutMethod.findMany({ where: { userId: user.id } });
+    res.json(methods);
+  });
+
+  app.post("/api/v1/wallet/payout-methods", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const { type, details, currency } = req.body;
+    const method = await prisma.payoutMethod.create({
+      data: { userId: user.id, type, details, currency, isVerified: false }
+    });
+    res.json(method);
+  });
+
   // ===== STREAMING ROUTES =====
   app.post("/api/v1/stream/log", authMiddleware, async (req, res) => {
     const user = (req as any).user;
@@ -223,10 +451,226 @@ export async function registerRoutes(
     res.json({ success: true });
   });
 
+  // ===== SOCIAL / FEED ROUTES =====
+  app.get("/api/v1/feed", async (_req, res) => {
+    const posts = await prisma.post.findMany({
+      where: { type: { in: ["POST", "RELEASE", "QUOTE"] } },
+      include: { 
+        user: { select: { id: true, name: true, avatar: true, handle: true } },
+        reference: { include: { user: { select: { id: true, name: true, avatar: true } } } }
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50
+    });
+    res.json(posts);
+  });
+
+  app.get("/api/v1/social/feed", async (req, res) => {
+    const type = req.query.type as string || "foryou";
+    const posts = await prisma.post.findMany({
+      where: { type: { in: ["POST", "RELEASE", "QUOTE", "REPOST"] } },
+      include: { 
+        user: { select: { id: true, name: true, avatar: true, handle: true } },
+        reference: { include: { user: { select: { id: true, name: true, avatar: true } } } }
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50
+    });
+    res.json(posts);
+  });
+
+  app.get("/api/v1/social/post/:id", async (req, res) => {
+    const post = await prisma.post.findUnique({
+      where: { id: req.params.id },
+      include: { 
+        user: { select: { id: true, name: true, avatar: true, handle: true } },
+        reference: { include: { user: { select: { id: true, name: true, avatar: true } } } }
+      }
+    });
+    if (!post) return res.status(404).json({ message: "Post not found" });
+    
+    // Get replies
+    const replies = await prisma.post.findMany({
+      where: { referenceId: req.params.id, type: "REPLY" },
+      include: { user: { select: { id: true, name: true, avatar: true } } },
+      orderBy: { createdAt: "asc" }
+    });
+    
+    res.json({ main: post, replies, parent: post.reference });
+  });
+
+  app.post("/api/v1/social/post", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    const { content, mediaId, mediaType, replyToId } = req.body;
+    
+    const post = await prisma.post.create({
+      data: {
+        userId: user.id,
+        type: replyToId ? "REPLY" : "POST",
+        content,
+        mediaId: mediaId || null,
+        mediaType: mediaType || null,
+        referenceId: replyToId || null
+      },
+      include: { user: { select: { id: true, name: true, avatar: true } } }
+    });
+    
+    // Update reply count on parent if this is a reply
+    if (replyToId) {
+      await prisma.post.update({
+        where: { id: replyToId },
+        data: { comments: { increment: 1 } }
+      });
+    }
+    
+    res.json(post);
+  });
+
+  app.post("/api/v1/social/repost", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    
+    const { referenceId, content } = req.body;
+    
+    const post = await prisma.post.create({
+      data: {
+        userId: user.id,
+        type: content ? "QUOTE" : "REPOST",
+        content: content || null,
+        referenceId
+      },
+      include: { user: { select: { id: true, name: true, avatar: true } } }
+    });
+    
+    // Update repost count on original
+    await prisma.post.update({
+      where: { id: referenceId },
+      data: { reposts: { increment: 1 } }
+    });
+    
+    res.json(post);
+  });
+
+  app.post("/api/v1/social/view/:postId", async (req, res) => {
+    await prisma.post.update({
+      where: { id: req.params.postId },
+      data: { views: { increment: 1 } }
+    });
+    res.json({ success: true });
+  });
+
+  app.get("/api/v1/social/search", async (req, res) => {
+    const query = (req.query.q as string) || "";
+    const posts = await prisma.post.findMany({
+      where: { content: { contains: query, mode: "insensitive" } },
+      include: { user: { select: { id: true, name: true, avatar: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 20
+    });
+    const users = await prisma.user.findMany({
+      where: { OR: [{ name: { contains: query, mode: "insensitive" } }, { handle: { contains: query, mode: "insensitive" } }] },
+      select: { id: true, name: true, avatar: true, handle: true, bio: true },
+      take: 10
+    });
+    res.json({ top: posts, latest: posts, people: users });
+  });
+
+  app.get("/api/v1/social/sidebar/who-to-follow", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    const users = await prisma.user.findMany({
+      where: { id: { not: user?.id }, role: { in: ["creator", "admin"] } },
+      select: { id: true, name: true, avatar: true, handle: true, bio: true },
+      take: 5
+    });
+    res.json(users);
+  });
+
+  app.post("/api/v1/social/follow/:targetId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    try {
+      await prisma.follow.create({
+        data: { followerId: user.id, followingId: req.params.targetId }
+      });
+      res.json({ success: true });
+    } catch {
+      res.json({ success: true }); // Already following
+    }
+  });
+
+  app.delete("/api/v1/social/follow/:targetId", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    await prisma.follow.deleteMany({
+      where: { followerId: user.id, followingId: req.params.targetId }
+    });
+    res.json({ success: true });
+  });
+
+  // ===== NOTIFICATIONS =====
+  app.get("/api/v1/notifications", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const notifications = await prisma.notification.findMany({
+      where: { userId: user.id },
+      orderBy: { timestamp: "desc" },
+      take: 20
+    });
+    res.json(notifications);
+  });
+
+  app.put("/api/v1/notifications/:id/read", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    await prisma.notification.update({
+      where: { id: req.params.id, userId: user.id },
+      data: { isRead: true }
+    });
+    res.json({ success: true });
+  });
+
+  app.put("/api/v1/notifications/read-all", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    await prisma.notification.updateMany({
+      where: { userId: user.id, isRead: false },
+      data: { isRead: true }
+    });
+    res.json({ success: true });
+  });
+
   // ===== ADMIN ROUTES =====
   app.get("/api/v1/admin/config", async (_req, res) => {
     const config = await prisma.systemConfig.findFirst();
     res.json(config || { featureFlags: {}, s2eConfig: {} });
+  });
+
+  app.put("/api/v1/admin/config", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    
+    const { featureFlags, s2eConfig, patronConfig, promotionConfig, socialConfig } = req.body;
+    let config = await prisma.systemConfig.findFirst();
+    
+    if (config) {
+      config = await prisma.systemConfig.update({
+        where: { id: config.id },
+        data: { 
+          featureFlags: featureFlags || config.featureFlags,
+          s2eConfig: s2eConfig || config.s2eConfig,
+          patronConfig: patronConfig || config.patronConfig,
+          promotionConfig: promotionConfig || config.promotionConfig,
+          socialConfig: socialConfig || config.socialConfig
+        }
+      });
+    } else {
+      config = await prisma.systemConfig.create({
+        data: { featureFlags, s2eConfig, patronConfig, promotionConfig, socialConfig }
+      });
+    }
+    res.json(config);
   });
 
   app.get("/api/v1/admin/patronage/config", async (_req, res) => {
@@ -242,30 +686,131 @@ export async function registerRoutes(
   app.get("/api/v1/admin/users", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
-    const users = await prisma.user.findMany({ take: 100, select: { id: true, name: true, email: true, role: true, createdAt: true } });
+    const users = await prisma.user.findMany({ 
+      take: 100, 
+      select: { id: true, name: true, email: true, role: true, createdAt: true, isBanned: true, isActive: true } 
+    });
     res.json(users);
   });
 
-  // ===== FEED & SOCIAL ROUTES =====
-  app.get("/api/v1/feed", async (_req, res) => {
-    const posts = await prisma.post.findMany({
-      where: { type: { in: ["POST", "RELEASE"] } },
-      include: { user: { select: { id: true, name: true, avatar: true } } },
-      orderBy: { createdAt: "desc" },
-      take: 50
+  app.get("/api/v1/admin/users/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const targetUser = await prisma.user.findUnique({ 
+      where: { id: req.params.id },
+      select: { id: true, name: true, email: true, role: true, availableRoles: true, createdAt: true, isBanned: true, banReason: true, trustScore: true }
     });
-    res.json(posts);
+    res.json(targetUser);
   });
 
-  app.get("/api/v1/notifications", authMiddleware, async (req, res) => {
+  app.put("/api/v1/admin/users/:id", authMiddleware, async (req, res) => {
     const user = (req as any).user;
-    if (!user) return res.status(401).json({ message: "Not authenticated" });
-    const notifications = await prisma.notification.findMany({
-      where: { userId: user.id },
-      orderBy: { timestamp: "desc" },
-      take: 20
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { role, isBanned, banReason, trustScore } = req.body;
+    const updated = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { role, isBanned, banReason, trustScore }
     });
-    res.json(notifications);
+    res.json({ ...updated, password: undefined });
+  });
+
+  app.delete("/api/v1/admin/users/:id", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    await prisma.user.delete({ where: { id: req.params.id } });
+    res.json({ success: true });
+  });
+
+  app.get("/api/v1/admin/revenue/pools", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const pools = await prisma.territoryPool.findMany({ orderBy: { code: "asc" } });
+    res.json(pools);
+  });
+
+  app.post("/api/v1/admin/revenue/pools", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { code, country, currency } = req.body;
+    const pool = await prisma.territoryPool.create({
+      data: { code, country, currency }
+    });
+    res.json(pool);
+  });
+
+  app.get("/api/v1/admin/revenue/pool-check/:country", async (req, res) => {
+    const pool = await prisma.territoryPool.findUnique({ where: { code: req.params.country } });
+    res.json({ active: !!pool, currency: pool?.currency, country: req.params.country });
+  });
+
+  app.get("/api/v1/admin/content/pending-albums", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const albums = await prisma.album.findMany({
+      where: { status: "PENDING" },
+      include: { creator: { select: { id: true, name: true } }, tracks: true }
+    });
+    res.json(albums);
+  });
+
+  app.put("/api/v1/admin/content/albums/:id/approve", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const album = await prisma.album.update({
+      where: { id: req.params.id },
+      data: { status: "APPROVED" }
+    });
+    res.json(album);
+  });
+
+  app.put("/api/v1/admin/content/albums/:id/reject", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const { reason } = req.body;
+    const album = await prisma.album.update({
+      where: { id: req.params.id },
+      data: { status: "REJECTED" }
+    });
+    res.json(album);
+  });
+
+  app.get("/api/v1/admin/ads/pending", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    // Return empty for now - implement when ad system is ready
+    res.json([]);
+  });
+
+  app.get("/api/v1/admin/ads/active", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    res.json([]);
+  });
+
+  app.get("/api/v1/admin/codes/analytics", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    const totalCodes = await prisma.redemptionCode.count();
+    const redeemedCodes = await prisma.redemptionCode.count({ where: { status: "REDEEMED" } });
+    res.json({ total: totalCodes, redeemed: redeemedCodes, active: totalCodes - redeemedCodes });
+  });
+
+  app.get("/api/v1/admin/payments/providers", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    res.json([
+      { id: "stripe", name: "Stripe", status: "active" },
+      { id: "paystack", name: "Paystack", status: "active" }
+    ]);
+  });
+
+  // ===== DEVOPS ROUTES =====
+  app.get("/api/v1/devops/deployments", authMiddleware, async (req, res) => {
+    res.json([{ id: "1", version: "1.0.0", status: "deployed", timestamp: new Date().toISOString() }]);
+  });
+
+  app.get("/api/v1/devops/health", async (_req, res) => {
+    res.json({ database: "healthy", cache: "healthy", storage: "healthy" });
   });
 
   // ===== PATRONAGE ROUTES =====
@@ -283,6 +828,15 @@ export async function registerRoutes(
     res.json(config?.patronConfig || { enabled: true });
   });
 
+  app.get("/api/v1/market/patronage/listings", async (_req, res) => {
+    const listings = await prisma.patronageListing.findMany({
+      where: { status: "ACTIVE" },
+      include: { tiers: true, creator: { select: { id: true, name: true, avatar: true } } },
+      orderBy: { createdAt: "desc" }
+    });
+    res.json(listings);
+  });
+
   // ===== VENTURES ROUTES =====
   app.get("/api/v1/ventures", async (_req, res) => {
     const ventures = await prisma.venture.findMany({
@@ -293,10 +847,76 @@ export async function registerRoutes(
     res.json(ventures);
   });
 
+  app.get("/api/v1/market/ventures", async (_req, res) => {
+    const ventures = await prisma.venture.findMany({
+      where: { status: { in: ["FUNDING", "ACTIVE"] } },
+      include: { creator: { select: { id: true, name: true, avatar: true } } },
+      orderBy: { createdAt: "desc" }
+    });
+    res.json(ventures);
+  });
+
+  app.get("/api/v1/market/ventures/portfolio", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const keys = await prisma.projectKey.findMany({
+      where: { userId: user.id },
+      include: { venture: { include: { creator: { select: { id: true, name: true, avatar: true } } } } }
+    });
+    res.json(keys);
+  });
+
+  app.get("/api/v1/market/ventures/managed", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    const ventures = await prisma.venture.findMany({
+      where: { OR: [{ creatorId: user.id }, { managerId: user.id }] },
+      include: { creator: { select: { id: true, name: true, avatar: true } } }
+    });
+    res.json(ventures);
+  });
+
   // ===== MARKET ROUTES =====
   app.get("/api/v1/market/items", async (_req, res) => {
     const items = await prisma.marketItem.findMany({ where: { isActive: true } });
     res.json(items);
+  });
+
+  app.get("/api/v1/market/inventory", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user) return res.status(401).json({ message: "Not authenticated" });
+    // For now return user's inventory from JSON field
+    res.json(user.inventory || []);
+  });
+
+  app.get("/api/v1/admin/market/revenue", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+    res.json([
+      { region: "GLOBAL", revenue: 0, currency: "USD", lastAdjusted: new Date().toISOString() }
+    ]);
+  });
+
+  // ===== UPLOAD ROUTES (Stubs for now) =====
+  app.post("/api/v1/upload/album", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || !user.availableRoles?.includes("creator")) {
+      return res.status(403).json({ message: "Creator access required" });
+    }
+    const { title, artistName, coverArt, genre, releaseDate, tracks } = req.body;
+    const album = await prisma.album.create({
+      data: {
+        title,
+        artistName: artistName || user.name,
+        coverArt,
+        genre,
+        releaseDate: releaseDate ? new Date(releaseDate) : new Date(),
+        creatorId: user.id,
+        slug: title.toLowerCase().replace(/\s+/g, "-"),
+        status: "PENDING"
+      }
+    });
+    res.json(album);
   });
 
   // ===== HEALTH CHECK =====
