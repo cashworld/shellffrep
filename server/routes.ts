@@ -60,13 +60,22 @@ export async function registerRoutes(
   app.post("/api/v1/auth/register", async (req, res) => {
     try {
       const { email, password, name } = req.body;
+      
+      // Basic validation
+      if (!email || typeof email !== 'string' || !email.includes('@')) {
+        return res.status(400).json({ message: "Valid email is required" });
+      }
+      if (!password || typeof password !== 'string' || password.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
+      
       const existing = await prisma.user.findUnique({ where: { email } });
       if (existing) {
         return res.status(400).json({ message: "Email already registered" });
       }
       const hashedPassword = await bcrypt.hash(password, 10);
       const user = await prisma.user.create({
-        data: { email, password: hashedPassword, name },
+        data: { email, password: hashedPassword, name: name || email.split('@')[0] },
       });
       const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: "7d" });
       res.cookie("token", token, { httpOnly: true, maxAge: 7 * 24 * 60 * 60 * 1000 });
@@ -79,6 +88,12 @@ export async function registerRoutes(
   app.post("/api/v1/auth/login", async (req, res) => {
     try {
       const { email, password } = req.body;
+      
+      // Basic validation
+      if (!email || !password) {
+        return res.status(400).json({ message: "Email and password are required" });
+      }
+      
       const user = await prisma.user.findUnique({ where: { email } });
       if (!user || !(await bcrypt.compare(password, user.password))) {
         return res.status(401).json({ message: "Invalid credentials" });
@@ -198,7 +213,15 @@ export async function registerRoutes(
 
   app.post("/api/v1/auth/reset-password", async (req, res) => {
     try {
-      const { email, code, newPassword } = req.body;
+      const { email, newPassword } = req.body;
+      
+      // Validate inputs
+      if (!email || !newPassword) {
+        return res.status(400).json({ message: "Email and new password are required" });
+      }
+      if (newPassword.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
       
       const stored = otpStore.get(email);
       if (!stored || !stored.verified) {
@@ -310,12 +333,18 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const { title, description, coverArt } = req.body;
+    
+    // Validate title
+    if (!title || typeof title !== 'string' || title.trim().length === 0) {
+      return res.status(400).json({ message: "Title is required" });
+    }
+    
     const playlist = await prisma.playlist.create({
       data: { 
-        title, 
-        description, 
+        title: title.trim(), 
+        description: description || null, 
         creatorId: user.id, 
-        slug: title.toLowerCase().replace(/\s+/g, "-"),
+        slug: title.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, ""),
         coverArt: coverArt || null
       }
     });
@@ -326,8 +355,15 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const { title, description, coverArt } = req.body;
+    
+    // First verify ownership
+    const existing = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!existing || existing.creatorId !== user.id) {
+      return res.status(404).json({ message: "Playlist not found" });
+    }
+    
     const playlist = await prisma.playlist.update({
-      where: { id: req.params.id, creatorId: user.id },
+      where: { id: req.params.id },
       data: { title, description, coverArt }
     });
     res.json(playlist);
@@ -336,7 +372,14 @@ export async function registerRoutes(
   app.delete("/api/v1/library/playlists/:id", authMiddleware, async (req, res) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
-    await prisma.playlist.delete({ where: { id: req.params.id, creatorId: user.id } });
+    
+    // First verify ownership
+    const existing = await prisma.playlist.findUnique({ where: { id: req.params.id } });
+    if (!existing || existing.creatorId !== user.id) {
+      return res.status(404).json({ message: "Playlist not found" });
+    }
+    
+    await prisma.playlist.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   });
 
@@ -738,7 +781,9 @@ export async function registerRoutes(
     res.json(pool);
   });
 
-  app.get("/api/v1/admin/revenue/pool-check/:country", async (req, res) => {
+  app.get("/api/v1/admin/revenue/pool-check/:country", authMiddleware, async (req, res) => {
+    const user = (req as any).user;
+    if (!user || user.role !== "admin") return res.status(403).json({ message: "Forbidden" });
     const pool = await prisma.territoryPool.findUnique({ where: { code: req.params.country } });
     res.json({ active: !!pool, currency: pool?.currency, country: req.params.country });
   });
