@@ -761,6 +761,100 @@ export async function registerRoutes(
     res.json(config);
   });
 
+  // Bootstrap endpoint - seeds initial users when database is empty (no auth required)
+  // This allows first-time setup on production
+  app.post("/api/v1/bootstrap", async (_req, res) => {
+    try {
+      // Check if any users exist - only allow bootstrap if database is empty
+      const userCount = await prisma.user.count();
+      if (userCount > 0) {
+        return res.status(403).json({ 
+          success: false, 
+          message: 'Bootstrap not available - users already exist. Use admin seed endpoint instead.' 
+        });
+      }
+      
+      const results: string[] = [];
+      const passwordHash = await bcrypt.hash('shellff123', 10);
+      
+      // Seed all demo users
+      const usersData = [
+        { id: 'u-l1', email: 'alice@shellff.com', name: 'Alice', role: 'listener', availableRoles: ['listener'], homeCountry: 'US' },
+        { id: 'u-admin', email: 'admin@shellff.com', name: 'Admin', role: 'admin', availableRoles: ['listener', 'creator', 'admin'] },
+        { id: 'creator-001', email: 'creator@shellff.com', name: 'Demo Creator', role: 'creator', availableRoles: ['creator', 'listener'], sci: 'SCI100001' },
+        { id: 'u-c1', email: 'artist1@shellff.com', name: 'Cyberwave', role: 'creator', availableRoles: ['creator', 'listener'], sci: 'SCI100002' },
+        { id: 'u-adebayo', email: 'adebayo@shellff.com', name: 'Adebayo', role: 'listener', availableRoles: ['listener'], homeCountry: 'NG', preferredEconomy: 'NGN' },
+        { id: 'u-manager', email: 'manager@shellff.com', name: 'Senior Manager', role: 'manager', availableRoles: ['manager', 'listener'] },
+        { id: 'u-shop1', email: 'shop1@shellff.com', name: 'Vinyl Haven', role: 'shop', availableRoles: ['shop', 'listener'] },
+      ];
+      
+      for (const u of usersData) {
+        await prisma.user.create({
+          data: {
+            id: u.id,
+            email: u.email,
+            password: passwordHash,
+            name: u.name,
+            role: u.role,
+            availableRoles: u.availableRoles,
+            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}&background=00F5D4&color=000`,
+            isEmailVerified: true,
+            kycStatus: u.role === 'admin' ? 'verified' : 'unverified',
+            sci: (u as any).sci || null,
+            homeCountry: (u as any).homeCountry || null,
+            preferredEconomy: (u as any).preferredEconomy || null,
+            virtualShc: '500',
+            shcStatus: 'VIRTUAL',
+            trustScore: 50,
+          },
+        });
+        await prisma.wallet.create({
+          data: {
+            userId: u.id,
+            fiat: u.role === 'admin' ? 1000 : 10,
+            shc: u.role === 'admin' ? 50000 : 100,
+            purchasesBalance: 25,
+            sol: 0,
+            depositAddress: `MOCK-${u.id}-SOL`,
+            encryptedPrivKey: 'mock-key',
+          },
+        });
+        results.push(`Created user: ${u.email}`);
+      }
+      
+      // Seed system config
+      await prisma.systemConfig.upsert({
+        where: { key: 'GLOBAL' },
+        update: {},
+        create: {
+          key: 'GLOBAL',
+          s2eConfig: { enabled: true, ratePerStream: 0.5, dailyCap: 50, minDuration: 30 },
+          featureFlags: { s2e: true, registration: true, album_uploads: true, market: true, feed: true, patronage: true },
+          revenueConfig: { publishing: 0, barcode: 0 },
+        },
+      });
+      results.push('System config ready');
+      
+      res.json({ 
+        success: true, 
+        results, 
+        message: `Bootstrap complete! Created ${usersData.length} demo users. You can now login with admin@shellff.com / shellff123` 
+      });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  });
+
+  // Check if bootstrap is needed (no users in database)
+  app.get("/api/v1/bootstrap/status", async (_req, res) => {
+    try {
+      const userCount = await prisma.user.count();
+      res.json({ needsBootstrap: userCount === 0 });
+    } catch (error: any) {
+      res.json({ needsBootstrap: true }); // If error, likely needs bootstrap
+    }
+  });
+
   // Admin seed endpoint - seeds demo users and content to any environment
   app.post("/api/v1/admin/seed", authMiddleware, adminMiddleware, async (_req, res) => {
     try {

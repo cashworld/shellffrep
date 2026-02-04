@@ -88,6 +88,41 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
   // Temp state to hold verified user before final login
   const [verifiedUser, setVerifiedUser] = useState<any>(null);
   const [devCode, setDevCode] = useState<string | null>(null);
+  
+  // Bootstrap state
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [bootstrapping, setBootstrapping] = useState(false);
+  const [bootstrapMessage, setBootstrapMessage] = useState<string | null>(null);
+
+  // Check if bootstrap is needed on mount
+  React.useEffect(() => {
+    fetch('/api/v1/bootstrap/status')
+      .then(res => res.json())
+      .then(data => setNeedsBootstrap(data.needsBootstrap))
+      .catch(() => setNeedsBootstrap(false));
+  }, []);
+
+  const handleBootstrap = async () => {
+    setBootstrapping(true);
+    setBootstrapMessage(null);
+    try {
+      const res = await fetch('/api/v1/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      if (data.success) {
+        setBootstrapMessage(data.message);
+        setNeedsBootstrap(false);
+      } else {
+        setBootstrapMessage(data.message || 'Bootstrap failed');
+      }
+    } catch (err: any) {
+      setBootstrapMessage(err.message || 'Bootstrap failed');
+    } finally {
+      setBootstrapping(false);
+    }
+  };
 
   // Step 1: Validate Credentials & Send OTP
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
@@ -253,6 +288,30 @@ export const Login: React.FC<LoginProps> = ({ onLogin, onNavigateSignup }) => {
                 >
                 <ArrowLeft size={20} />
                 </button>
+            )}
+
+            {/* Bootstrap Banner - shows when database is empty */}
+            {needsBootstrap && (
+              <div className="bg-amber-500/20 border border-amber-500/50 rounded-xl p-4 mb-6 animate-fade-in">
+                <h3 className="text-amber-400 font-bold text-sm mb-2">🚀 First-Time Setup Required</h3>
+                <p className="text-amber-200/80 text-xs mb-3">
+                  No users found in database. Click below to create demo accounts (admin, creators, listeners, etc.)
+                </p>
+                <button
+                  type="button"
+                  onClick={handleBootstrap}
+                  disabled={bootstrapping}
+                  className="w-full bg-amber-500 hover:bg-amber-600 text-black font-bold py-2 px-4 rounded-lg transition-colors disabled:opacity-50"
+                  data-testid="button-bootstrap"
+                >
+                  {bootstrapping ? 'Setting up...' : 'Initialize Demo Data'}
+                </button>
+                {bootstrapMessage && (
+                  <p className={`text-xs mt-2 ${bootstrapMessage.includes('complete') ? 'text-green-400' : 'text-red-400'}`}>
+                    {bootstrapMessage}
+                  </p>
+                )}
+              </div>
             )}
 
             {step === 'credentials' && (
