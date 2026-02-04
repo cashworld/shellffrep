@@ -59,21 +59,27 @@ export const Wallet: React.FC<WalletProps> = ({ user }) => {
       loadWalletData();
       adminService.getRevenuePools().then(data => {
           setPools(Array.isArray(data) ? data : Object.values(data || {}));
+      }).catch(() => {
+          setPools([]);
       });
       adminService.getSystemConfig().then(c => {
           if (c.spendConfig) setSpendOptions(c.spendConfig);
           if (c.projectedExchangeRate) setExchangeRate(c.projectedExchangeRate);
-      });
+      }).catch(() => {});
   }, [user.id]);
 
   const loadWalletData = async () => {
-      const bal: any = await walletService.getBalance();
-      const txs = await walletService.getTransactions();
-      setBalance(bal);
-      setTransactions(txs);
-      setConnectedAddress(bal.externalWalletAddress || null);
-      const profile = await authService.getProfile();
-      if (profile) setTicketWallet(profile.ticketWallet);
+      try {
+          const bal: any = await walletService.getBalance();
+          const txs = await walletService.getTransactions();
+          setBalance(bal);
+          setTransactions(txs);
+          setConnectedAddress(bal.externalWalletAddress || null);
+          const profile = await authService.getProfile();
+          if (profile) setTicketWallet(profile.ticketWallet);
+      } catch (err) {
+          console.error('[Wallet] Failed to load wallet data:', err);
+      }
   };
 
   const handleGenerateDeposit = async () => {
