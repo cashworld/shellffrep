@@ -154,6 +154,9 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) return res.status(400).json({ message: "Current and new password are required" });
+    if (newPassword.length < 8) return res.status(400).json({ message: "New password must be at least 8 characters" });
+    if (currentPassword === newPassword) return res.status(400).json({ message: "New password must be different from current" });
     try {
       const dbUser = await prisma.user.findUnique({ where: { id: user.id } });
       if (!dbUser) return res.status(404).json({ message: "User not found" });
@@ -712,11 +715,11 @@ export async function registerRoutes(
     try {
       const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
       if (!wallet) return res.status(400).json({ message: "No wallet found" });
-      const vBalance = Number(wallet.vShcBalance || 0);
+      const vBalance = Number(wallet.softLocked || 0);
       if (vBalance < parseFloat(amount)) return res.status(400).json({ message: "Insufficient vSHC balance" });
       await prisma.wallet.update({
         where: { id: wallet.id },
-        data: { vShcBalance: { decrement: parseFloat(amount) }, shc: { increment: parseFloat(amount) } }
+        data: { softLocked: { decrement: parseFloat(amount) }, shc: { increment: parseFloat(amount) } }
       });
       await prisma.transaction.create({
         data: { walletId: wallet.id, type: 'SHC_CLAIM', amount: parseFloat(amount), currency: 'SHC', status: 'COMPLETED', description: 'Claimed mined SHC' }
@@ -768,7 +771,7 @@ export async function registerRoutes(
       const deductField = currency === 'SHC' ? 'shc' : 'purchasesBalance';
       await prisma.wallet.update({
         where: { id: wallet.id },
-        data: { [deductField]: { decrement: parseFloat(amount) }, ticketBalance: { increment: parseFloat(amount) } }
+        data: { [deductField]: { decrement: parseFloat(amount) }, purchasesBalance: { increment: parseFloat(amount) } }
       });
       res.json({ success: true, transferred: amount });
     } catch (error) {
@@ -785,8 +788,8 @@ export async function registerRoutes(
       const wallet = await prisma.wallet.findUnique({ where: { userId: user.id } });
       if (!wallet) return res.status(400).json({ message: "No wallet found" });
       const cost = 10;
-      if (Number(wallet.vShcBalance || 0) < cost) return res.status(400).json({ message: "Insufficient vSHC" });
-      await prisma.wallet.update({ where: { id: wallet.id }, data: { vShcBalance: { decrement: cost } } });
+      if (Number(wallet.softLocked || 0) < cost) return res.status(400).json({ message: "Insufficient vSHC" });
+      await prisma.wallet.update({ where: { id: wallet.id }, data: { softLocked: { decrement: cost } } });
       res.json({ success: true, spent: cost, action: actionId });
     } catch (error) {
       res.status(500).json({ message: "Failed to spend virtual SHC" });
@@ -962,6 +965,8 @@ export async function registerRoutes(
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const { postId } = req.params;
     try {
+      const post = await prisma.post.findUnique({ where: { id: postId } });
+      if (!post) return res.status(404).json({ message: "Post not found" });
       const existing = await prisma.like.findFirst({ where: { userId: user.id, targetId: postId, type: 'POST' } });
       if (existing) {
         await prisma.like.delete({ where: { id: existing.id } });
@@ -1689,10 +1694,10 @@ export async function registerRoutes(
       today.setHours(0, 0, 0, 0);
       // Attempt to get streaming stats from wallets
       const wallets = await prisma.wallet.findMany({
-        select: { vShcBalance: true }
+        select: { softLocked: true }
       });
-      const totalMined = wallets.reduce((sum, w) => sum + Number(w.vShcBalance || 0), 0);
-      const activeMiners = wallets.filter(w => Number(w.vShcBalance || 0) > 0).length;
+      const totalMined = wallets.reduce((sum, w) => sum + Number(w.softLocked || 0), 0);
+      const activeMiners = wallets.filter(w => Number(w.softLocked || 0) > 0).length;
       res.json({
         totalMinedToday: Math.min(totalMined * 0.1, 500), // Estimated daily fraction
         activeMiners
@@ -2471,9 +2476,9 @@ export async function registerRoutes(
       const wallets = await prisma.wallet.findMany({
         include: { user: { select: { id: true, email: true, name: true } } }
       });
-      const filteredWallets = wallets.filter(w => Number(w.vShcBalance || 0) > 0);
-      const csv = ['userId,email,name,vShcBalance']
-        .concat(filteredWallets.map(w => `${w.userId},${w.user.email},${w.user.name},${w.vShcBalance}`))
+      const filteredWallets = wallets.filter(w => Number(w.softLocked || 0) > 0);
+      const csv = ['userId,email,name,softLocked']
+        .concat(filteredWallets.map(w => `${w.userId},${w.user.email},${w.user.name},${w.softLocked}`))
         .join('\n');
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename=airdrop-snapshot.csv');
@@ -2837,6 +2842,7 @@ export async function registerRoutes(
     const user = (req as any).user;
     if (!user) return res.status(401).json({ message: "Not authenticated" });
     const { code } = req.body;
+    if (!code || typeof code !== 'string') return res.status(400).json({ message: "Code is required" });
     try {
       const redemptionCode = await prisma.redemptionCode.findFirst({
         where: { code, status: 'ACTIVE' }
@@ -2847,11 +2853,9 @@ export async function registerRoutes(
         data: { status: 'REDEEMED', redeemedBy: user.id, redeemedAt: new Date() }
       });
       if (redemptionCode.albumId) {
-        const userRecord = await prisma.user.findUnique({ where: { id: user.id } });
-        const collection = (userRecord?.collection as string[]) || [];
-        if (!collection.includes(redemptionCode.albumId)) {
-          collection.push(redemptionCode.albumId);
-          await prisma.user.update({ where: { id: user.id }, data: { collection } });
+        const existingItem = await prisma.libraryItem.findFirst({ where: { userId: user.id, albumId: redemptionCode.albumId } });
+        if (!existingItem) {
+          await prisma.libraryItem.create({ data: { userId: user.id, albumId: redemptionCode.albumId, type: 'ALBUM', source: 'REDEEMED' } });
         }
       }
       res.json({ success: true, albumId: redemptionCode.albumId });
@@ -3091,7 +3095,7 @@ export async function registerRoutes(
           await tx.wallet.upsert({
             where: { userId: key.userId },
             update: { fiat: { increment: payout } },
-            create: { userId: key.userId, fiat: payout, vShcBalance: 0, shc: 0, lockedShc: 0 }
+            create: { userId: key.userId, fiat: payout, softLocked: 0, shc: 0, lockedShc: 0 }
           });
         }
 
